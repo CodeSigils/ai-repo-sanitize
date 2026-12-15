@@ -130,4 +130,42 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("partial-clone-check-refused", func(t *testing.T) {
+		root := t.TempDir()
+		src := filepath.Join(root, "src")
+		clone := filepath.Join(root, "clone")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", src},
+			{"git", "-C", src, "config", "user.name", "Tester"},
+			{"git", "-C", src, "config", "user.email", "t@example.com"},
+			{"git", "-C", src, "commit", "--allow-empty", "-m", "init"},
+			{"git", "-C", src, "config", "uploadpack.allowfilter", "true"},
+			{"git", "-C", src, "config", "uploadpack.allowanysha1inwant", "true"},
+			{"git", "clone", "--filter=blob:none", "--no-checkout", "file://" + src, clone},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", clone)
+		goExit, goOut := runCLI(t, root, nil, bin, "check", "--path", clone)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "partial clone / promisor remote is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
 }
