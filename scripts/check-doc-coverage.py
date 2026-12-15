@@ -88,7 +88,7 @@ def _parse_args(argv: list[str]) -> tuple[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     """Warn-only doc coverage check; always exits 0 once it has run."""
-    args = list(argv) if argv is not None else []
+    args = list(argv) if argv is not None else sys.argv[1:]
     try:
         base, head = _parse_args(args)
     except ValueError as exc:

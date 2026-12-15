@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +21,19 @@ def _load_checker() -> ModuleType:
 
 
 class ClaimsTests(unittest.TestCase):
+    def test_cli_root_argument(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "README.md").write_text("see `src/missing.py`\n", encoding="utf-8")
+            script = Path(__file__).resolve().parent.parent / "scripts" / "check-doc-claims.py"
+            result = subprocess.run(
+                [sys.executable, str(script), "--root", root],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("src/missing.py", result.stdout)
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.checker = _load_checker()

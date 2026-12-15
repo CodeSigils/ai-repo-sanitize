@@ -79,7 +79,7 @@ def _parse_args(argv: list[str]) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        root = _parse_args([] if argv is None else argv)
+        root = _parse_args(sys.argv[1:] if argv is None else argv)
     except ValueError as exc:
         print(f"check-doc-claims: usage error: {exc}")
         return 1

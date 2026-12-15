@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from types import ModuleType
@@ -21,6 +23,13 @@ module = _load_module()
 
 
 class DocCoverageWarningsTests(unittest.TestCase):
+    def test_cli_rejects_unknown_argument(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(_SCRIPT), "--unknown"], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unexpected argument: --unknown", result.stderr)
+
     def test_no_changes_warns_nothing(self) -> None:
         self.assertEqual(module.doc_coverage_warnings([]), [])
 
