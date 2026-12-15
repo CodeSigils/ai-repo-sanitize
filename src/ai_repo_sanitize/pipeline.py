@@ -8,6 +8,7 @@ when the caller passes ``push=True``.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -91,6 +92,11 @@ def _has_object_alternates(work: Path) -> bool:
     return any(line.strip() for line in content.splitlines())
 
 
+def _has_env_object_alternates() -> bool:
+    """Return True when the environment configures Git object alternates."""
+    return bool(os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "").strip())
+
+
 def _require_git_repo(work: Path) -> None:
     result = git_utils.git(work, "rev-parse", "--is-inside-work-tree", check=False)
     if result.returncode != 0 or result.stdout.strip() != "true":
@@ -100,7 +106,7 @@ def _require_git_repo(work: Path) -> None:
         raise PipelineError(f"not a git repository: {work}")
     if _is_linked_worktree(work):
         raise PipelineError(f"linked worktree is not supported: {work}")
-    if _has_object_alternates(work):
+    if _has_env_object_alternates() or _has_object_alternates(work):
         raise PipelineError(
             f"repository with object alternates is not supported: {work}"
         )

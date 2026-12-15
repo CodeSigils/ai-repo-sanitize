@@ -86,6 +86,10 @@ func hasObjectAlternates(dir string) (bool, error) {
 	return false, nil
 }
 
+func hasEnvObjectAlternates() bool {
+	return strings.TrimSpace(os.Getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES")) != ""
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
@@ -101,6 +105,9 @@ func requireRepo(dir string) error {
 	}
 	if linked {
 		return fmt.Errorf("linked worktree is not supported: %s", dir)
+	}
+	if hasEnvObjectAlternates() {
+		return fmt.Errorf("repository with object alternates is not supported: %s", dir)
 	}
 	alternates, err := hasObjectAlternates(dir)
 	if err != nil {
