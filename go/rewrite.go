@@ -62,10 +62,41 @@ func writeState(backup string, fields map[string]any) error {
 	}
 	b = append(b, '\n')
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, writeErr := f.Write(b)
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = os.Remove(tmp)
+		return writeErr
+	}
+	if syncErr != nil {
+		_ = os.Remove(tmp)
+		return syncErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmp)
+		return closeErr
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil
+	}
+	syncErr = d.Sync()
+	closeErr = d.Close()
+	if syncErr != nil {
+		return nil
+	}
+	if closeErr != nil {
+		return nil
+	}
+	return nil
 }
 
 func Rewrite(p Plan) (Report, error) {

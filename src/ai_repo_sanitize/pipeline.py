@@ -272,8 +272,22 @@ def _write_state(backup_dir: Path | None, **fields: object) -> None:
     path = _state_path(backup_dir)
     payload = {"version": 1, "backup_dir": str(backup_dir.resolve()), **fields}
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+    data = json.dumps(payload, sort_keys=True) + "\n"
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, path)
+    try:
+        dfd = os.open(path.parent, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dfd)
+    except OSError:
+        pass
+    finally:
+        os.close(dfd)
 
 
 def run_rewrite(plan: RewritePlan) -> RewriteReport:
