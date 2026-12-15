@@ -413,4 +413,31 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("bare-repo-rewrite-refused", func(t *testing.T) {
+		root := t.TempDir()
+		bare := filepath.Join(root, "repo.git")
+		cmd := exec.Command("git", "init", "--bare", bare)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init --bare: %v\n%s", err, out)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", bare, "--branch", "master")
+		goExit, goOut := runCLI(t, root, nil, bin, "rewrite", "--path", bare, "--branch", "master")
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "bare repository is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
 }
