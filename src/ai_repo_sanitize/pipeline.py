@@ -16,6 +16,7 @@ from .platform import (
     ContributorsSnapshot,
     contributors_via_api,
     gh_available,
+    github_target,
     toggle_default_branch,
 )
 
@@ -104,6 +105,20 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
     work = plan.work_dir.resolve()
     _require_git_repo(work)
     report = RewriteReport(plan=plan)
+    if plan.push and not plan.remote_url:
+        raise PipelineError("--push requires --remote-url")
+    if (
+        plan.push and plan.remote_url and not Path(plan.remote_url).is_absolute()
+        and ":" not in plan.remote_url
+    ):
+        raise PipelineError("--push requires an absolute local path or a full remote URL")
+    expected_remote: str | None = None
+    backup_source: str | None = None
+    nudge_target = github_target(plan.remote_url or "") if plan.nudge_cache else None
+    if plan.nudge_cache and nudge_target is None:
+        raise PipelineError("--nudge-cache requires a github.com HTTPS or SSH remote URL")
+    if plan.nudge_cache and not gh_available():
+        raise PipelineError("--nudge-cache requires the gh CLI")
 
     # Step 0 - mirror backup (the escape hatch). Refuse to overwrite one.
     if plan.backup_dir is not None:
@@ -116,7 +131,24 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         if plan.remote_url is None:
             raise PipelineError("--backup-dir requires --remote-url (mirror backup needs a source)")
         backup.parent.mkdir(parents=True, exist_ok=True)
-        git_utils.git(work.parent, "clone", "--mirror", plan.remote_url, str(backup))
+        git_utils.git(work.parent, "clone", "--mirror", "--", plan.remote_url, str(backup))
+        if plan.push or plan.nudge_cache:
+            backup_source = publish.origin_url(backup)
+            publish.verify_origin(work, backup_source)
+            if plan.nudge_cache and github_target(backup_source) != nudge_target:
+                raise PipelineError("backup source does not match the GitHub API target")
+            branch_ref = f"refs/heads/{plan.branch}^{{commit}}"
+            backup_tip = git_utils.git(
+                backup, "--no-replace-objects", "rev-parse", "--verify", branch_ref, check=False
+            )
+            local_tip = git_utils.git(
+                work, "--no-replace-objects", "rev-parse", "--verify", branch_ref, check=False
+            )
+            if backup_tip.returncode or local_tip.returncode or not backup_tip.stdout.strip():
+                raise PipelineError("backup or local branch tip is unavailable")
+            expected_remote = backup_tip.stdout.strip()
+            if local_tip.stdout.strip() != expected_remote:
+                raise PipelineError("local branch does not match the backed-up remote tip")
     elif plan.push or plan.nudge_cache:
         raise PipelineError("rewrite with --push/--nudge-cache requires --backup-dir")
 
@@ -138,7 +170,21 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         raise PipelineError(
             f"tree changed during rewrite ({before} -> {after}); refusing to continue"
         )
-    report.residual = verify.residual_commits(work)
+    branch_ref = f"refs/heads/{plan.branch}"
+    tip_result = git_utils.git(
+        work, "--no-replace-objects", "rev-parse", "--verify", f"{branch_ref}^{{commit}}",
+        check=False,
+    )
+    if tip_result.returncode or not tip_result.stdout.strip():
+        raise PipelineError("could not read rewritten branch tip")
+    verified_tip = tip_result.stdout.strip()
+    tip_tree = git_utils.git(
+        work, "--no-replace-objects", "rev-parse", "--verify", f"{verified_tip}^{{tree}}",
+        check=False,
+    )
+    if tip_tree.returncode or tip_tree.stdout.strip() != before:
+        raise PipelineError("rewritten branch tip tree changed; refusing to continue")
+    report.residual = verify.residual_commits(work, required_commit=verified_tip)
     if report.residual:
         raise PipelineError(
             f"attribution still present in {len(report.residual)} commit(s); refusing to continue"
@@ -148,7 +194,12 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
     if plan.push:
         if plan.remote_url is None:
             raise PipelineError("--push requires --remote-url")
-        publish.publish(work, plan.remote_url, plan.branch)
+        if expected_remote is None or backup_source is None:
+            raise PipelineError("push requires a verified mirror backup")
+        publish.publish(
+            work, plan.remote_url, plan.branch, verified_tip=verified_tip,
+            expected_remote=expected_remote, backup_source=backup_source,
+        )
         report.pushed = True
 
     # Step 5 - check the surfaces: contributors widget cache.
@@ -162,12 +213,12 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
 
     # Step 6 - last-resort sidebar-cache nudge, only when explicitly requested.
     if plan.nudge_cache:
-        if pair is None:
-            raise PipelineError("--nudge-cache requires an SSH-style or full remote URL")
-        if not gh_available():
-            raise PipelineError("--nudge-cache requires the gh CLI")
-        owner, repo = pair
+        if nudge_target is None or backup_source is None:
+            raise PipelineError("cache nudge requires a verified mirror backup")
+        publish.add_origin(work, plan.remote_url or "")
+        publish.verify_origin(work, backup_source)
+        owner, repo = nudge_target
         # Toggle pushes the refresh branch itself and rolls back on Ctrl-C.
-        toggle_default_branch(work, owner, repo, plan.branch)
+        toggle_default_branch(work, owner, repo, plan.branch, verified_tip=verified_tip)
 
     return report

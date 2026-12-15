@@ -12,14 +12,16 @@ it via the dev dependency group.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from ai_repo_sanitize import pipeline
+from ai_repo_sanitize import git_utils, pipeline
 from ai_repo_sanitize.pipeline import RewritePlan
 
 
@@ -118,8 +120,445 @@ class EndToEndRewriteTest(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(tree, report.after_tree)
 
+    def test_nudge_rejects_non_github_remote_before_backup(self) -> None:
+        backup = self.root / "nudge-invalid.git"
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        with self.assertRaisesRegex(pipeline.PipelineError, "github.com"):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work, branch="master", remote_url=str(self.bare),
+                backup_dir=backup, nudge_cache=True,
+            ))
+        self.assertFalse(backup.exists())
+        after = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(after, before)
+
+    def test_nudge_rejects_backup_from_different_api_target(self) -> None:
+        real_git = git_utils.git
+
+        def clone_local(
+            cwd: Path, *args: str, check: bool = True
+        ) -> subprocess.CompletedProcess[str]:
+            if args and args[0] == "clone":
+                return real_git(
+                    cwd, "clone", "--mirror", "--", str(self.bare), args[-1], check=check
+                )
+            return real_git(cwd, *args, check=check)
+
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        with (
+            mock.patch.object(pipeline, "gh_available", return_value=True),
+            mock.patch.object(git_utils, "git", side_effect=clone_local),
+            self.assertRaisesRegex(pipeline.PipelineError, "backup source does not match"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work, branch="master", remote_url="https://github.com/owner/repo",
+                backup_dir=self.root / "nudge-mismatch.git", nudge_cache=True,
+            ))
+        after = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(after, before)
+
+    def test_push_refuses_mismatched_destination_before_rewrite(self) -> None:
+        other = self.root / "other.git"
+        _git(self.root, "init", "--bare", "--initial-branch", "master", str(other))
+        _git(self.work, "remote", "set-url", "--push", "origin", str(other))
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        with self.assertRaisesRegex(git_utils.GitError, "URLs must match"):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work, branch="master", remote_url=str(self.bare),
+                backup_dir=self.root / "backup-mismatch.git", push=True,
+            ))
+        after = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(after, before)
+
+    def test_push_rejects_relative_remote_before_backup(self) -> None:
+        backup = self.root / "backup-relative.git"
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        with self.assertRaisesRegex(pipeline.PipelineError, "absolute local path"):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work, branch="master", remote_url="../remote.git",
+                backup_dir=backup, push=True,
+            ))
+        self.assertFalse(backup.exists())
+        after = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(after, before)
+
+    def test_push_refuses_unsynced_local_tip_before_rewrite(self) -> None:
+        _git(self.work, "commit", "--allow-empty", "-m", "local-only")
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        with self.assertRaisesRegex(
+            pipeline.PipelineError, "does not match the backed-up remote tip"
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work, branch="master", remote_url=str(self.bare),
+                backup_dir=self.root / "backup-unsynced.git", push=True,
+            ))
+        after = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(after, before)
+
+    def test_backup_lease_refuses_remote_advance_during_rewrite(self) -> None:
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        other = self.root / "other-work"
+        _git(self.root, "clone", str(self.bare), str(other))
+        _git(other, "config", "user.name", "Tester")
+        _git(other, "config", "user.email", "t@example.com")
+        executable = shutil.which("git-filter-repo") or str(
+            Path(sys.executable).parent / "git-filter-repo"
+        )
+        fake = self.root / "lease-bin"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            '#!/bin/sh\n"$TEST_FILTER" "$@" || exit $?\n'
+            'git -C "$TEST_OTHER" commit --allow-empty -qm concurrent || exit $?\n'
+            'git -C "$TEST_OTHER" push -q origin master\n', encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_FILTER": executable, "TEST_OTHER": str(other),
+        })
+        backup = self.root / "backup-lease.git"
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("git push failed", result.stderr)
+        concurrent = subprocess.run(
+            ["git", "-C", str(other), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertNotEqual(concurrent, original)
+        for repository, expected in ((self.bare, concurrent), (backup, original)):
+            actual = subprocess.run(
+                ["git", "--git-dir", str(repository), "rev-parse", "refs/heads/master"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.assertEqual(actual, expected)
+
+    def test_replacement_added_before_filter_is_not_published_or_lost(self) -> None:
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        tree = subprocess.run(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=self.work, capture_output=True,
+            text=True, check=True,
+        ).stdout.strip()
+        replacement = subprocess.run(
+            ["git", "commit-tree", tree, "-m", "replacement", "-m", "Co-authored-by: Claude"],
+            cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        executable = shutil.which("git-filter-repo") or str(
+            Path(sys.executable).parent / "git-filter-repo"
+        )
+        fake = self.root / "fakebin"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            '#!/bin/sh\ngit update-ref "refs/replace/$TEST_ORIGINAL" "$TEST_REPLACEMENT" '
+            '|| exit $?\nexec "$TEST_FILTER" "$@"\n', encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_ORIGINAL": before,
+            "TEST_REPLACEMENT": replacement,
+            "TEST_FILTER": executable,
+        })
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir",
+             str(self.root / "race-backup.git"), "--push"],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        remote = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote, before)
+        preserved = subprocess.run(
+            ["git", "-C", str(self.work), "rev-parse", "--verify", f"refs/replace/{before}"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(preserved, replacement)
+
+    def test_non_replacement_ref_added_during_filter_is_not_published_or_lost(self) -> None:
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        tree = subprocess.run(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=self.work, capture_output=True,
+            text=True, check=True,
+        ).stdout.strip()
+        injected = subprocess.run(
+            ["git", "commit-tree", tree, "-m", "late", "-m", "Co-authored-by: Claude"],
+            cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        executable = shutil.which("git-filter-repo") or str(
+            Path(sys.executable).parent / "git-filter-repo"
+        )
+        fake = self.root / "fakebin-ref"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            '#!/bin/sh\ngit update-ref "refs/heads/injected" "$TEST_INJECTED" || exit $?\n'
+            'exec "$TEST_FILTER" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_INJECTED": injected,
+            "TEST_FILTER": executable,
+        })
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir",
+             str(self.root / "ref-race-backup.git"), "--push"],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("attribution still present", result.stderr)
+        remote_master = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote_master, before)
+        remote_injected = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "--verify", "refs/heads/injected"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(remote_injected.returncode, 0)
+        local_injected = subprocess.run(
+            ["git", "-C", str(self.work), "rev-parse", "--verify", "refs/heads/injected"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(local_injected, injected)
+
+    def test_push_is_bound_to_verified_commit_when_local_branch_changes(self) -> None:
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        before = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        for timing in ("fetch", "push"):
+            with self.subTest(timing=timing):
+                work = self.root / f"work-{timing}"
+                _git(self.root, "clone", str(self.bare), str(work))
+                _git(work, "config", "user.name", "Tester")
+                _git(work, "config", "user.email", "t@example.com")
+                tree = subprocess.run(
+                    ["git", "rev-parse", "HEAD^{tree}"], cwd=work, capture_output=True,
+                    text=True, check=True,
+                ).stdout.strip()
+                late = subprocess.run(
+                    ["git", "commit-tree", tree, "-m", "late", "-m", "Co-authored-by: Claude"],
+                    cwd=work, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+                fake = self.root / f"fake-{timing}"
+                fake.mkdir()
+                wrapper = fake / "git"
+                wrapper.write_text(
+                    '#!/bin/sh\nif [ "$3" = push ] && [ "$TEST_TIMING" = push ]; then '
+                    '"$TEST_GIT" -C "$2" update-ref refs/heads/master "$TEST_LATE" || exit $?; fi\n'
+                    '"$TEST_GIT" "$@" || exit $?\n'
+                    'if [ "$3" = fetch ] && [ "$TEST_TIMING" = fetch ]; then '
+                    '"$TEST_GIT" -C "$2" update-ref refs/heads/master "$TEST_LATE" '
+                    '|| exit $?; fi\n',
+                    encoding="utf-8",
+                )
+                wrapper.chmod(0o755)
+                environment = os.environ.copy()
+                environment.update({
+                    "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+                    "TEST_GIT": str(real_git), "TEST_TIMING": timing, "TEST_LATE": late,
+                })
+                result = subprocess.run(
+                    [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(work),
+                     "--branch", "master", "--remote-url", str(self.bare), "--backup-dir",
+                     str(self.root / f"backup-{timing}.git"), "--push"],
+                    env=environment, capture_output=True, text=True, check=False,
+                )
+                remote = subprocess.run(
+                    ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+                    capture_output=True, text=True, check=True,
+                ).stdout.strip()
+                if timing == "fetch":
+                    self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+                    self.assertEqual(remote, before)
+                else:
+                    self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+                    self.assertNotIn(remote, (before, late))
+                    log = subprocess.run(
+                        ["git", "--git-dir", str(self.bare), "log", "--format=%B"],
+                        capture_output=True, text=True, check=True,
+                    ).stdout
+                    self.assertNotIn("Claude", log)
+                current = subprocess.run(
+                    ["git", "-C", str(work), "rev-parse", "refs/heads/master"],
+                    capture_output=True, text=True, check=True,
+                ).stdout.strip()
+                self.assertEqual(current, late)
+
 
 class AllRefScanTest(unittest.TestCase):
+    def test_residual_scan_rejects_required_commit_outside_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            _git(Path(tmp), "init", "--initial-branch", "main", str(work))
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            _git(work, "commit", "--allow-empty", "-m", "base")
+            tree = subprocess.run(
+                ["git", "rev-parse", "HEAD^{tree}"], cwd=work, capture_output=True,
+                text=True, check=True,
+            ).stdout.strip()
+            unreachable = subprocess.run(
+                ["git", "commit-tree", tree, "-m", "unreachable"], cwd=work,
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            with self.assertRaisesRegex(git_utils.GitError, "absent from scan snapshot"):
+                git_utils.commit_messages(work, required_commit=unreachable)
+
+    def test_replacement_ref_is_rejected_and_cannot_change_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            _git(Path(tmp), "init", "--initial-branch", "main", str(work))
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            _git(work, "commit", "--allow-empty", "-m", "flagged", "-m", "Co-authored-by: Claude")
+            original = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            tree = subprocess.run(
+                ["git", "rev-parse", "HEAD^{tree}"], cwd=work, capture_output=True,
+                text=True, check=True,
+            ).stdout.strip()
+            replacement = subprocess.run(
+                ["git", "commit-tree", tree, "-m", "clean"], cwd=work,
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            snapshot_log = git_utils._snapshot_log
+
+            def replace_before_log(
+                path: Path, ids: bytes, *args: str
+            ) -> subprocess.CompletedProcess[bytes]:
+                _git(work, "update-ref", f"refs/replace/{original}", replacement)
+                return snapshot_log(path, ids, *args)
+
+            with mock.patch.object(git_utils, "_snapshot_log", side_effect=replace_before_log):
+                result = pipeline.run_check(work)
+            self.assertEqual([sha for sha, _ in result.offending], [original])
+            for mode in ("check", "preview", "rewrite"):
+                args = [sys.executable, "-m", "ai_repo_sanitize.cli", mode, "--path", str(work)]
+                if mode == "rewrite":
+                    args += ["--branch", "main"]
+                result = subprocess.run(args, capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 1, (mode, result.stderr))
+                self.assertIn("replacement refs are present", result.stderr)
+
+    def test_scans_use_verified_snapshot_after_ref_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            _git(Path(tmp), "init", "--initial-branch", "main", str(work))
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            _git(work, "commit", "--allow-empty", "-m", "base", "-m", "Co-authored-by: Claude")
+            original = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            tree = subprocess.run(
+                ["git", "rev-parse", "HEAD^{tree}"], cwd=work, capture_output=True,
+                text=True, check=True,
+            ).stdout.strip()
+            later = subprocess.run(
+                ["git", "commit-tree", tree, "-p", original], cwd=work, input="later\n",
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            snapshot_log = git_utils._snapshot_log
+
+            def change_ref(
+                path: Path, ids: bytes, *args: str
+            ) -> subprocess.CompletedProcess[bytes]:
+                _git(work, "update-ref", "refs/heads/main", later)
+                return snapshot_log(path, ids, *args)
+
+            with mock.patch.object(git_utils, "_snapshot_log", side_effect=change_ref):
+                result = pipeline.run_check(work)
+            self.assertEqual(result.total, 1)
+            self.assertEqual(result.offending[0][0], original)
+            _git(work, "update-ref", "refs/heads/main", original)
+            with mock.patch.object(git_utils, "_snapshot_log", side_effect=change_ref):
+                preview = pipeline.preview_commits(work)
+            self.assertEqual([sha for sha, _ in preview], [original])
+
+    def test_nul_commit_refuses_check_preview_and_rewrite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            _git(Path(tmp), "init", "--initial-branch", "main", str(work))
+            _git(
+                work, "-c", "user.name=Tester", "-c", "user.email=t@example.com",
+                "commit", "--allow-empty", "-m", "base",
+            )
+            tree = subprocess.run(
+                ["git", "rev-parse", "HEAD^{tree}"], cwd=work, capture_output=True,
+                text=True, check=True,
+            ).stdout.strip()
+            parent = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=work, capture_output=True,
+                text=True, check=True,
+            ).stdout.strip()
+            raw = (
+                f"tree {tree}\nparent {parent}\n"
+                "author Tester <t@example.com> 1700000000 +0000\n"
+                "committer Tester <t@example.com> 1700000000 +0000\n\n"
+            ).encode() + b"clean\x00\nCo-authored-by: Claude\n"
+            commit = subprocess.run(
+                ["git", "hash-object", "--literally", "-t", "commit", "-w", "--stdin"],
+                cwd=work, input=raw, capture_output=True, check=True,
+            ).stdout.decode().strip()
+            _git(work, "update-ref", "refs/heads/main", commit)
+            for mode in ("check", "preview", "rewrite"):
+                args = [sys.executable, "-m", "ai_repo_sanitize.cli", mode, "--path", str(work)]
+                if mode == "rewrite":
+                    args += ["--branch", "main"]
+                result = subprocess.run(args, capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 1, (mode, result.stdout, result.stderr))
+                self.assertIn("contains NUL bytes", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+            after = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.assertEqual(after, commit)
+
     def test_check_and_preview_include_attribution_on_a_second_ref(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             # Given: a clean main ref and a side ref with an attribution trailer.

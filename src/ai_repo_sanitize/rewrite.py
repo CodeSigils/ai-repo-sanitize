@@ -8,12 +8,13 @@ the preview or the check mode.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from .git_utils import GitError
+from .git_utils import GitError, git_bytes
 from .patterns import ATTRIBUTION_RE
 
 __all__ = ["callback_source", "rewrite_messages"]
@@ -59,9 +60,20 @@ def rewrite_messages(work: Path) -> subprocess.CompletedProcess[str]:
     against the check being fooled by a reused directory.
     """
     executable = _find_filter_repo()
+    refs_result = git_bytes(work, "--no-replace-objects", "for-each-ref", "--format=%(refname)",
+                            check=False)
+    if refs_result.returncode:
+        raise GitError("could not enumerate refs before rewrite")
+    refs = [os.fsdecode(ref) for ref in refs_result.stdout.splitlines()]
+    if not refs:
+        raise GitError("no refs to rewrite")
+    if any(ref.startswith("refs/replace/") for ref in refs):
+        raise GitError("replacement refs are present; refusing rewrite")
     result = subprocess.run(
-        [executable, "--force", f"--message-callback={callback_source()}"],
+        [executable, "--force", "--replace-refs", "update-no-add",
+         f"--message-callback={callback_source()}", "--refs", *refs],
         cwd=work,
+        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
         check=False,
         capture_output=True,
         text=True,
