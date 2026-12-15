@@ -98,10 +98,7 @@ complete rewrite protocol.
 - **Ref scope:** specify branch, tag, remote-tracking, custom and symbolic refs,
   detached HEAD, non-commit tags, nested tags, concurrent creation/deletion and
   namespace changes. Do not silently drop unsupported objects.
-- **Runtime boundary:** decide supported Git versions and platforms, whether
-  the endpoint excludes Python only from owned code or also from all runtime,
-  build, test and third-party dependencies, and what installation artifacts
-  replace the existing `uvx` path.
+- **Runtime boundary:** endpoint definition recorded 2026-12-15 (see decision checklist): supported rewrite runtime path must be Git + shipped Go binary only; Python may remain temporarily as dev/test/oracle tooling until cutover proof. Still unresolved: supported Git versions/platforms, third-party dependency policy, and installation artifacts replacing the existing `uvx` path.
 - **Recovery and privacy:** specify crash-consistent staging ownership,
   temporary repository retention, backup verification and recovery commands,
   sensitive metadata in logs, and what cleanup may safely remove.
@@ -168,6 +165,6 @@ any Python-free rewrite code is treated as a candidate replacement.
 - [ ] **Unsupported-repo matrix:** enumerate supported/unsupported shapes (shallow, partial/promisor, worktree, alternates, bare, unborn/detached HEAD, missing/malformed objects, SHA-256) with command-level checks and "refused unsupported" vs "clean" exit/report semantics.
 - [ ] **Crash/interrupt state machine:** define durable phases/markers, interruption postconditions, and recovery/discard commands for staging, object transfer, ref transaction, verification, push, and optional nudge.
 - [ ] **Signature/header/encoding spec:** enumerate supported commit/tag/header/encoding forms; decide refuse vs preserve-vs strip for signatures and unknown headers; require tests proving no silent invalidation/misrepresentation.
-- [ ] **Python-free endpoint:** define what "Python-free" means (owned rewrite runtime only, or all runtime/build/test deps) and the acceptance/CI proof.
+- [x] **Python-free endpoint:** defined (2026-12-15, recorded decision; not cutover approval). Target: the supported `check/preview/rewrite` runtime path runs with Git + a shipped Go binary only; no Python interpreter, no `git-filter-repo`, and no Python callback in that path. Transition: Python may remain temporarily as dev/test/oracle tooling (pytest/scripts/differential fixtures) while Go is experimental, because it is the current safety oracle. Not acceptable as "Python-free": Go binary that still delegates rewrite to git-filter-repo/Python callback. Cutover requires differential parity + failure-injection matrix green on supported platforms before Python runtime packaging/path is deprecated.
 - [ ] **Differential oracle:** define required parity cases vs intentional differences against current supported Python+filter-repo path, including failure-injection matrix and supported platforms.
 - [ ] **Cutover gate:** state "no implementation replaces filter-repo path until checklist resolved and fixture matrix green on supported platforms"; keep Go/Python wrappers experimental until then.
