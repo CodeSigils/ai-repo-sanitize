@@ -159,8 +159,11 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertIsNotNone(state.get("verified_tip"))
         self.assertEqual(state["branch"], "master")
         self.assertEqual(state["remote_url"], str(self.bare))
+        self.assertEqual(state["work_dir"], str(self.work.resolve()))
+        self.assertEqual(state["backup_dir"], str(backup.resolve()))
         self.assertEqual(state["before_tree"], report.before_tree)
         self.assertEqual(state["after_tree"], report.after_tree)
+        self.assertIsNone(state.get("expected_remote"))
 
     def test_nudge_rejects_non_github_remote_before_backup(self) -> None:
         backup = self.root / "nudge-invalid.git"
@@ -401,7 +404,12 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertTrue(state_path.exists(), state_path)
         import json
         state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["version"], 1)
         self.assertEqual(state["phase"], "publish-started")
+        self.assertEqual(state["branch"], "master")
+        self.assertEqual(state["remote_url"], str(self.bare))
+        self.assertEqual(state["work_dir"], str(self.work.resolve()))
+        self.assertEqual(state["backup_dir"], str(backup.resolve()))
         self.assertEqual(state["expected_remote"], original)
         self.assertEqual(state["verified_tip"], local)
         self.assertEqual(state["before_tree"], state["after_tree"])
