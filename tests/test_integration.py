@@ -1035,6 +1035,42 @@ class RewritePreflightTest(unittest.TestCase):
             self.assertIn("target branch 'nope' does not exist", str(ctx.exception))
             self.assertFalse(backup.exists())
 
+    def test_detached_head_refused_before_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            origin = Path(td) / "origin.git"
+            _git(Path(td), "init", "--bare", "--initial-branch=master", str(origin))
+            src = Path(td) / "src"
+            _git(Path(td), "clone", str(origin), str(src))
+            _git(src, "config", "user.name", "Tester")
+            _git(src, "config", "user.email", "t@example.com")
+            (src / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(src, "add", "f.txt")
+            _git(src, "commit", "-m", "chore: normal")
+            _git(src, "push", "origin", "HEAD:master")
+            _git(src, "checkout", "--detach")
+            backup = Path(td) / "detached-backup.git"
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(
+                    RewritePlan(
+                        work_dir=src,
+                        branch="master",
+                        remote_url=str(origin),
+                        backup_dir=backup,
+                        push=True,
+                    )
+                )
+            self.assertIn("detached HEAD", str(ctx.exception))
+            self.assertFalse(backup.exists())
+
+    def test_unborn_head_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "repo"
+            work.mkdir()
+            _git(work, "init", "--initial-branch", "master")
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(RewritePlan(work_dir=work, branch="master"))
+            self.assertIn("unborn HEAD", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

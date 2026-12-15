@@ -101,6 +101,24 @@ def run_check(work: Path) -> verify.CheckResult:
 
 
 def _require_rewrite_ready(work: Path) -> None:
+    head = git_utils.git(work, "symbolic-ref", "-q", "HEAD", check=False)
+    if head.returncode != 0:
+        raise PipelineError(
+            "cannot rewrite with detached HEAD; check out the target branch first"
+        )
+    unborn = git_utils.git(
+        work,
+        "--no-replace-objects",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "HEAD^{commit}",
+        check=False,
+    )
+    if unborn.returncode != 0:
+        raise PipelineError(
+            "cannot rewrite a repository with unborn HEAD; create an initial commit first"
+        )
     shallow = git_utils.git(work, "rev-parse", "--is-shallow-repository", check=False)
     if shallow.returncode != 0:
         detail = (shallow.stderr or shallow.stdout).strip()
