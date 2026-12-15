@@ -215,6 +215,43 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertIsNotNone(state.get("before_tree"))
         self.assertIsNone(state.get("expected_remote"))
 
+    def test_verification_failure_after_rewrite_leaves_rewritten_unverified_marker(self) -> None:
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        backup = self.root / "backup-verify-fail.git"
+        with (
+            mock.patch(
+                "ai_repo_sanitize.pipeline.verify.residual_commits",
+                return_value=[("deadbeef", b"Co-authored-by: Claude <noreply@anthropic.com>\n")],
+            ),
+            self.assertRaisesRegex(pipeline.PipelineError, "attribution still present"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work,
+                branch="master",
+                remote_url=str(self.bare),
+                backup_dir=backup,
+            ))
+        self.assertTrue(backup.is_dir())
+        remote_master = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote_master, before)
+        state_path = backup.with_name(backup.name + ".rewrite-state.json")
+        self.assertTrue(state_path.exists(), state_path)
+        import json
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["version"], 1)
+        self.assertEqual(state["phase"], "rewritten-unverified")
+        self.assertEqual(state["branch"], "master")
+        self.assertEqual(state["remote_url"], str(self.bare))
+        self.assertEqual(state["work_dir"], str(self.work.resolve()))
+        self.assertEqual(state["backup_dir"], str(backup.resolve()))
+        self.assertIsNotNone(state.get("before_tree"))
+        self.assertIsNone(state.get("expected_remote"))
+
     def test_nudge_rejects_non_github_remote_before_backup(self) -> None:
         backup = self.root / "nudge-invalid.git"
         before = subprocess.run(
