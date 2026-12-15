@@ -34,12 +34,15 @@ def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProces
     executable = shutil.which("git")
     if executable is None:
         raise GitError("git executable not found on PATH")
-    return subprocess.run(
-        [executable, "-C", str(cwd), *args],
-        check=check,
-        text=True,
-        capture_output=True,
-    )
+    try:
+        return subprocess.run(
+            [executable, "-C", str(cwd), *args],
+            check=check,
+            text=True,
+            capture_output=True,
+        )
+    except UnicodeDecodeError as exc:
+        raise GitError(f"git output is not valid UTF-8: {' '.join(args)}") from exc
 
 
 def git_bytes(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:

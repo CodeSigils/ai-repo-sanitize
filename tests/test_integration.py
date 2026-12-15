@@ -957,6 +957,23 @@ class MalformedEncodingTest(unittest.TestCase):
                 git_utils.preview_matches(work)
             self.assertIn("not valid UTF-8", str(ctx.exception))
 
+    def test_git_invalid_utf8_output_raises_git_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "repo"
+            work.mkdir()
+            _git(work, "init", "--initial-branch", "master")
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            (work / "ok.txt").write_text("ok\n", encoding="utf-8")
+            _git(work, "add", "ok.txt")
+            _git(work, "commit", "-m", "chore: normal")
+            bad_name = b"bad-\xff-name.txt"
+            fd = os.open(os.path.join(os.fsencode(work), bad_name), os.O_CREAT | os.O_WRONLY, 0o644)
+            os.close(fd)
+            with self.assertRaises(git_utils.GitError) as ctx:
+                git_utils.git(work, "-c", "core.quotepath=false", "status", "--short")
+            self.assertIn("not valid UTF-8", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
