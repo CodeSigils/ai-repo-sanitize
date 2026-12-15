@@ -82,14 +82,16 @@ behavior need further comparison. An experimental pull-request hygiene
 checker at `go/cmd/check-pr-hygiene` compares fake-CLI output and summaries
 with Python, including stale findings and the 1,000-pull refusal. Timestamp,
 error and live GitHub behavior need broader comparison. An experimental
-documentation validator at `go/cmd/validate-docs` compares selected clean,
-stale, broken-link, duplicate-heading, fenced-heading and workflow-map fixtures
-with Python. The existing Python fixture suite also runs against the Go
+documentation validator at `go/cmd/validate-docs` has a Go differential test
+(`go/validate_docs_port_test.go`) comparing Python and Go on disposable fixture
+roots for clean, broken-link and stale-review cases (`--root`/`--today`).
+The existing Python fixture suite also runs against the Go
 validator: 17 findings tests exercise Go, while the usage-error test still
 exercises Python. Direct heading-slug comparisons cover selected Unicode,
 inline links and adjacent emphasis; they exposed and now guard a Go mismatch
-for multiple emphasized spans. More Markdown edge cases, errors and
-default-root behavior need broader parity testing. All seven maintainer commands now have experimental
+for multiple emphasized spans. More Markdown edge cases (duplicate/fenced
+headings, workflow-map drift fixtures, usage/default-root/error parity) need
+broader parity testing. All seven maintainer commands now have experimental
 Go counterparts; none replaces its Python workflow or hook, and all need
 broader validation before cutover.
 
