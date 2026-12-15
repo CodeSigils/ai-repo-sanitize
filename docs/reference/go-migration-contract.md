@@ -55,8 +55,9 @@ respective working-directory conventions: the Python script anchors Git to its
 own repository, whereas the Go command uses its current directory. The Python
 entry point previously ignored the CI-supplied arguments; it now forwards
 them. The claims checker also has an experimental Go port at
-`go/cmd/check-doc-claims`, with differential tests using explicit fixture
-roots. Its Python entry point previously ignored `--root`; it now forwards
+`go/cmd/check-doc-claims`; a Go differential test (`go/check_doc_claims_port_test.go`)
+compares Python and Go exit status/output on disposable pass and missing-path
+fixture roots. Its Python entry point previously ignored `--root`; it now forwards
 the argument. The Go command defaults to its working directory, whereas the
 Python script defaults to its own repository. CI exercises their differential
 tests. The commit-message checker also has an experimental Go port at
