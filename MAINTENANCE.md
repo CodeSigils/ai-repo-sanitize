@@ -281,7 +281,10 @@ Maintainers who run it on a real repository should remember:
 1. A **mirror backup** is created before anything is rewritten — it is the
    escape hatch. Never skip it. The tool does not currently provide an
    automated restore command; recovery from the mirror backup is a manual
-   operator action.
+   operator action. For backup-using runs the tool also writes a durable phase
+   marker `<backup>.rewrite-state.json` (atomic JSON) recording rewrite/publish
+   progress for operator inspection after interruption; there is no automated
+   restore/recovery command.
 2. The rewrite is **message-only**; the gate compares the tree SHA before and
    after, and aborts when they differ.
 3. A residual scan re-checks every rewritten message for the pattern; a
@@ -340,7 +343,11 @@ rather than repeating it.
 
 ## Logging and state
 
-The tool prints progress to stdout and errors to stderr; it keeps no state
-files of its own. All durable state is git history — the mirror backup, the
-rewritten clone, and the branch that was force-pushed. Clean up scratch
-directories (`/tmp/attribution-cleanup*`-style paths) after a successful run.
+The tool prints progress to stdout and errors to stderr. For backup-using
+rewrite runs it also writes `<backup>.rewrite-state.json` next to the backup as
+a durable phase marker for operator inspection (see
+`docs/reference/python-free-rewrite-design.md` for phase meanings and
+operator-action recovery/discard guidance); it keeps no other state files.
+Durable repository state is git history — the mirror backup, the rewritten
+clone, and the branch that was force-pushed. Clean up scratch directories
+(`/tmp/attribution-cleanup*`-style paths) after a successful run.
