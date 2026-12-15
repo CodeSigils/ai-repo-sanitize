@@ -29,6 +29,8 @@ This index maps the documentation to the [Diátaxis](https://diataxis.fr/) frame
 - [Exit codes & flags](../README.md#exit-codes) — CLI contract.
 - [CI layout](../MAINTENANCE.md#ci-layout) — Jobs, triggers, and enforcement.
 - [CI workflow-to-script map](reference/ci-workflow-map.md) — Discoverable local script wiring with a parity check.
+- [Go migration runtime contract](reference/go-migration-contract.md) — Existing behavior, test evidence, and parity gaps for the experimental port.
+- [Python-free rewrite design](reference/python-free-rewrite-design.md) — Candidate engine boundaries, open decisions, and required evidence; not approved for implementation.
 - [Automation](../MAINTENANCE.md#automation) — Index of workflows, hooks, Dependabot, and branch protection.
 - [Security policy](../SECURITY.md) — Reporting process and matching policy.
 

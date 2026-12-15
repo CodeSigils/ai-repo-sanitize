@@ -1,6 +1,6 @@
 # Research and Decisions (RESEARCH.md)
 
-Last reviewed: 2026-11-22. Reference document: cites the external sources and records the
+Last reviewed: 2026-12-13. Reference document: cites the external sources and records the
 design decisions built on them. Re-verify relevant findings when a behavior or validation
 contract changes.
 
@@ -105,6 +105,190 @@ contract changes.
     `github.event.pull_request.user.login`, while attribution detection stays
     mandatory. Sources checked 2026-11-06: GitHub's default/advanced setup,
     setup-type, and default-setup evaluation documentation.
+
+  - **Explicit push lease during Go migration (2026-12-13)** — [Git's
+    push documentation](https://git-scm.com/docs/git-push) describes
+    `--force-with-lease=<refname>:<expect>` as requiring the remote ref to
+    equal a specified expected commit. Its implicit lease can be weakened
+    by background fetches that update remote-tracking refs. The experimental
+    Go path records the tip in the mirror backup, requires it to match the
+    local branch before rewriting, checks that the origin fetch/push URLs
+    match the backup source, and uses that explicit tip for the push. Local
+    fixture tests advance the remote after backup and verify that the push
+    fails without overwriting the new commit. This is a deliberately stricter
+    experimental behavior at that point. On 2026-12-14 the local Python
+    pipeline adopted the same explicit lease and origin/tip checks; separate
+    disposable tests cover a remote advance, unsynced local tip and different
+    push destination. These uncommitted changes are not a released fix;
+    endpoint identity and all concurrent-update scenarios still need review.
+
+  - **Nudge endpoint and scratch lease (2026-12-13)** — The [GitHub CLI API
+    reference](https://cli.github.com/manual/gh_api) documents `--hostname`
+    for choosing the API host. The experimental Go nudge explicitly selects
+    github.com, requires the requested repository to match the backup/origin,
+    and uses an empty expected-value lease for scratch creation and a commit
+    lease for deletion. Git's push documentation above defines the empty
+    expectation as requiring a nonexistent ref. Local bare-remote tests also
+    reject an existing ref at the same commit, where a no-op push could
+    otherwise be mistaken for creation. This does not resolve races involving
+    GitHub's default-branch setting; no real remote nudge was tested.
+
+  - **Commit maps and tree verification (2026-12-13)** — The
+    [git-filter-repo manual](https://github.com/newren/git-filter-repo/blob/main/Documentation/git-filter-repo.txt)
+    describes `commit-map` as mapping rewritten commits, but a continuation
+    can retain mappings from the original history rather than the immediately
+    preceding run. A local disposable multi-ref test compared every mapped
+    commit tree for one fresh run, including a merge and an annotated tag.
+    That evidence cannot by itself justify a general runtime verifier that
+    assumes every commit-map key is the immediate pre-rewrite commit. The
+    experimental Go implementation separately snapshots existing local
+    branch-tip trees and refuses to publish if one changes or disappears;
+    it does not yet verify all historical commit or tag trees at runtime.
+
+  - **Python-free rewrite alternatives (checked 2026-12-13)** — Git's
+    [fast-export documentation](https://git-scm.com/docs/git-fast-export)
+    describes signature and encoding controls and warns that excluding
+    history can change parentage. The [git-filter-repo manual](https://github.com/newren/git-filter-repo/blob/main/Documentation/git-filter-repo.txt)
+    says its export/import pipeline strips extended commit headers and
+    invalidated commit and tag signatures. Its
+    [FAQ](https://github.com/newren/git-filter-repo/blob/main/Documentation/FAQ.md)
+    also describes canonicalization by that pipeline. A Go stream filter
+    would avoid the Python runtime but must handle those effects, arbitrary
+    refs, binary messages, merges, tags, recovery and concurrency; the
+    current prototype and fixtures do not establish that it can safely do
+    so. Retain the existing engine during migration and require a reviewed
+    design and broader fixture evidence before replacement. Git's
+    [filter-branch documentation](https://git-scm.com/docs/git-filter-branch)
+    recommends an alternative such as git-filter-repo; substituting
+    filter-branch is not supported by this evidence.
+
+  - **Python-free rewrite design evidence (checked 2026-12-14)** — The
+    [Git fast-export documentation at `effcdde`](https://github.com/git/git/blob/effcdde351a5f37d13f21ce6d2af9c61f156cfe6/Documentation/git-fast-export.adoc)
+    describes signature, encoding and tag limitations. The
+    [filter-repo manual at `7d9720d`](https://github.com/newren/git-filter-repo/blob/7d9720d39de633c7a135102904a3e53004743c73/Documentation/git-filter-repo.txt)
+    records inherited export/import limitations and partial-rewrite behavior.
+    [Git update-ref documentation at `effcdde`](https://github.com/git/git/blob/effcdde351a5f37d13f21ce6d2af9c61f156cfe6/Documentation/git-update-ref.adoc)
+    describes expected-old-value transactions and notes that concurrent
+    readers can see a subset of a multi-ref transaction. The
+    [go-git compatibility matrix at `8c59b67`](https://github.com/go-git/go-git/blob/8c59b6798c4f077f90642be9881ec9a191c8d857/COMPATIBILITY.md)
+    describes supported and partial Git capabilities, not proof of rewrite
+    parity. Local design inference: stage independently and separate object
+    generation, full-graph verification, expected-old-value ref updates and
+    publication. A ref transaction cannot by itself guard the creation of a
+    previously unknown ref. The [candidate design](docs/reference/python-free-rewrite-design.md)
+    records the alternatives, unresolved choices and test gates. It is not
+    approved implementation or evidence for removing filter-repo.
+
+  - **Read-only inventory experiment (2026-12-14)** — The pinned
+    [Git command documentation](https://github.com/git/git/blob/effcdde351a5f37d13f21ce6d2af9c61f156cfe6/Documentation/git.adoc)
+    describes disabling replacement lookup, lazy fetching and optional locks.
+    A Go-only internal experiment uses these controls and denies transport
+    protocols while inspecting ref and HEAD metadata. Disposable fixtures
+    cover SHA-1/SHA-256 and several ref shapes without observed ref or worktree
+    changes. The test verifies subprocess environment settings, not every Git
+    version or repository configuration; the inventory is not an atomic
+    snapshot, is not wired into rewrite, and does not establish object or
+    history-rewrite safety.
+
+  - **Ref transaction fixture (2026-12-14)** — On Linux with Git 2.53.0, two
+    disposable SHA-1 repository tests exercised `git update-ref --stdin`:
+    a stale expected value caused the queued updates to fail without changing
+    either tested ref, while a new branch was successfully created during a
+    prepared transaction for another ref. This matches the bounded guarantees
+    described by the pinned update-ref documentation above and demonstrates
+    why locking selected refs does not freeze a namespace. It does not test
+    crash consistency, reader isolation, all backends or other Git versions.
+
+  - **Normal ref injected during filter-repo (2026-12-15, disposable local
+    fixture)** — A disposable end-to-end Python rewrite test injected
+    `refs/heads/injected` (pointing to a commit containing
+    `Co-authored-by: Claude`) while the wrapped `git-filter-repo` process ran.
+    The rewrite failed closed with "attribution still present in refs/heads/...",
+    the remote branch remained unchanged, the injected ref was not published to
+    the remote, and the local injected ref was preserved. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_non_replacement_ref_added_during_filter_is_not_published_or_lost`.
+    This shows the post-rewrite residual scan can observe a normal ref that
+    becomes reachable during the filter window. It does not prove safety for
+    object mutation during rewrite, replacement-object races at all timings,
+    non-branch ref namespace creation, concurrent ref transactions, crash
+    consistency, or real-remote behavior.
+
+  - **Experimental Go CI (checked 2026-12-13)** — [Go's release
+    history](https://go.dev/doc/devel/release) lists 1.27.5 as a supported
+    security release. [setup-go's documentation](https://github.com/actions/setup-go/blob/d8cbb8045d7f43706b9177cceb36c1f91a6644d5/README.md)
+    describes exact version selection and optional caching. CI pins that Go
+    version and action revision and disables caching for the dependency-free
+    module. This job is experimental until it has run on GitHub and does not
+    change release or branch-protection policy.
+
+  - **NUL in malformed commits (2026-12-13)** — A disposable commit created
+    with Git's literal object mode contained a NUL before an attribution
+    trailer. The experimental Go formatted-log scan reported it clean before
+    hardening; the supported Python scanner also relied on formatted Git log
+    output. Git's
+    [cat-file documentation](https://git-scm.com/docs/git-cat-file#_batch_output)
+    specifies that batch output includes the raw object and its byte length.
+    Go and Python now check each ref-reachable raw commit for NUL before
+    check or preview; rewrite uses preview before filtering. Disposable
+    integration tests cover the three Python commands. The extra traversal
+    costs time. Each scanner now feeds its verified commit IDs to the formatted
+    log with `--stdin --no-walk=unsorted`; [Git's revision options](https://git-scm.com/docs/git-rev-list#Documentation/git-rev-list.txt---no-walksortedunsorted)
+    describe the explicit-order behavior. Tests move a branch between raw
+    verification and formatting and observe the original snapshot. New refs
+    after capture are not necessarily included. [Git's replacement-ref
+    documentation](https://git-scm.com/docs/git-replace) explains that Git
+    normally substitutes objects and that `--no-replace-objects` disables
+    that behavior. Both scanners refuse existing replacement refs and disable
+    lookup for the snapshot, raw check and formatting. Tests add a replacement
+    after verification and confirm the original message remains visible;
+    replacement refs introduced during rewrite, object mutation and other
+    malformed objects remain unverified.
+
+  - **Replacement ref introduced during rewrite (2026-12-14)** — A disposable
+    Go integration test added a replacement ref immediately before the real
+    filter-repo invocation. The original implementation removed the ref and
+    pushed the rewritten branch. Disabling replacement lookup and requesting
+    `update-no-add` alone did not preserve a replacement target whose message
+    was rewritten. Passing a captured explicit ref list as `--refs` preserved
+    that ref in this fixture; the subsequent scan rejected it and no push
+    occurred. The [filter-repo manual](https://github.com/newren/git-filter-repo/blob/main/Documentation/git-filter-repo.txt)
+    says `--refs` implies partial mode, which retains origin and reflogs and
+    skips automatic garbage collection. This is a material Go behavior change,
+    not complete concurrency proof. A separate disposable Python integration
+    fixture reproduced the original lost-ref and push behavior. Python now
+    uses the same explicit-ref and disabled-replacement approach; the fixture
+    preserves the replacement ref and refuses publication. The Python change
+    likewise enables partial mode and its retained-history trade-off.
+
+  - **Local tip changes before push (2026-12-14)** — Publishing a branch name
+    after the residual scan could resolve a different local commit at push
+    time. Python and Go now capture the rewritten tip, check its tree and
+    require it in the scan snapshot, then push the captured object ID. They
+    refuse a branch change observed after fetch; disposable tests also move the
+    branch immediately before push and confirm only the verified commit is
+    published. Both paths now use the backup-bound explicit remote lease
+    described above. Both cache-nudge paths
+    now bind the scratch ref to the verified tip and refuse a detected local
+    branch change; tests use disposable remotes and fake API calls. Python now
+    also uses explicit scratch creation/deletion leases and attempts restore
+    after an ambiguous switch. Actual GitHub default-branch races, Python
+    SIGTERM behavior and other concurrent changes were then unverified. On
+    2026-12-14 Python also adopted github.com-only target parsing, pre-rewrite
+    backup/origin and branch-tip checks, explicit GitHub CLI host selection,
+    and a default-branch check before scratch creation. Refusal and host
+    selection are covered by fake CLI and disposable-repository tests; no
+    real GitHub nudge was run.
+
+  - **Python cache-nudge SIGTERM (2026-12-14)** — [Python's signal
+    documentation](https://docs.python.org/3/library/signal.html#signal.signal)
+    specifies that handlers are installed from the main thread and that
+    `signal.signal` returns the previous handler. Python now installs a
+    temporary handler, attempts restoration and scratch deletion after SIGTERM
+    during a switched-default wait, and restores the previous handler. A
+    subprocess fixture sends SIGTERM after a fake GitHub CLI switch against a
+    disposable bare remote; a separate test rejects non-main-thread use before
+    the scratch push. SIGTERM during scratch creation may leave an orphan ref,
+    and real GitHub/default-branch races remain unverified.
 
 ## 3. Documentation-maintenance literature (2026)
 

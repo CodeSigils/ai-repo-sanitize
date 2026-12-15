@@ -1,0 +1,104 @@
+# Go migration: runtime contract and evidence
+
+This is a migration inventory, not a new user-facing policy. The supported
+Python implementation, [README](../../README.md), [security policy](../../SECURITY.md),
+and [maintenance guide](../../MAINTENANCE.md) remain authoritative. The
+parallel Go code is experimental and must not be used on real histories. The
+matrix identifies existing test evidence and required migration work; it does
+not assert complete coverage or approve cutover.
+
+## Interface and matching
+
+| ID | Existing behavior to preserve or explicitly decide | Existing evidence | Go status |
+| --- | --- | --- | --- |
+| CLI-01 | `--version`; `check`, `preview`, `rewrite`; `--path` defaults to current directory. Read-only modes accept `--format text` or `json`, default text. Rewrite defaults to branch `master` and accepts `--remote-url`, `--backup-dir`, `--push`, `--nudge-cache`. | `tests/test_cli.py` parser and exit-code tests; `src/ai_repo_sanitize/cli.py` | Partial CLI test; full options, text, help and argument errors need differential tests. |
+| CLI-02 | `check` returns 0 when clean, 1 for findings; `preview` returns 0 for a successful scan, including findings; parser errors return 2. Documented operation failures return 1, but some subprocess and decoding exceptions escape the current Python handler. | `tests/test_cli.py`; README exit-code table | Go returns failure for output write errors or short writes, tested with injected writers for version, JSON check and text preview. A rewrite may already have changed history or pushed before its final report fails to write. Full failure differences remain unresolved. |
+| CLI-03 | JSON schema version 1 uses `scope: all_refs`. Check includes `command`, `scanned_commit_count`, and `offending_commits`; preview includes `command` and `matching_commits`. Each commit has full `sha` and `subject`. | `tests/test_cli.py` JSON tests; downstream workflow | Differential fixtures compare Python and Go payloads and exit codes, including a SHA-256 repository where Git supports it and a Unicode subject. More ordering and Unicode cases are needed. |
+| SCAN-01 | Check reads messages reachable from all refs; subject decoding uses UTF-8 replacement. Preview uses Git's case-insensitive extended-regex search over full messages and displays subjects. Both implementations refuse NUL bytes and existing replacement refs before scanning, and disable replacement lookup during the scan. | `tests/test_integration.py::AllRefScanTest`; `tests/test_cli.py` JSON tests; `tests/test_integration.py::EndToEndRewriteTest::test_replacement_added_before_filter_is_not_published_or_lost`; `tests/test_integration.py::EndToEndRewriteTest::test_non_replacement_ref_added_during_filter_is_not_published_or_lost` | Both feed verified commit IDs to the formatted scan; tests move a branch or add a replacement ref after verification and confirm the original snapshot is used. Ref changes after capture are not necessarily included. Disposable failure-injection tests show a replacement ref added during filter causes fail-closed refusal (Python/Go), and a normal ref injected during filter is observed by the post-rewrite residual scan and causes fail-closed refusal with remote unchanged (Python, 2026-12-15). Object mutation during rewrite, other ref-namespace/timing races, and crash/concurrency cases remain unverified. Other fixtures cover clean, empty, missing, detached, bare, shallow, malformed UTF-8 and multiple refs. |
+| MATCH-01 | Python bytes pattern detects listed agent names in `Co-authored-by:` lines and `Ultraworked`, `Generated`, or `Assisted` followed by whitespace and `with` at a word boundary. Human trailers are preserved. | `tests/test_patterns.py`; `src/ai_repo_sanitize/patterns.py`; `SECURITY.md` | Twelve shared byte fixtures cover selected case, boundaries, invalid bytes and near matches in both languages; expand for complete pattern coverage. |
+| MATCH-02 | Rewrite removes matching lines, trims trailing blank lines, preserves remaining content and adds one final newline if nonempty. The callback is derived from the Python pattern. | `tests/test_patterns.py` stripping tests; `src/ai_repo_sanitize/rewrite.py` | The twelve shared fixtures also test the Go-embedded Python callback byte-for-byte. The expressions remain separately maintained and require drift protection. |
+
+## Rewrite, publishing and platform effects
+
+| ID | Existing behavior to preserve or explicitly decide | Existing evidence | Go status |
+| --- | --- | --- | --- |
+| RW-01 | Verify a work tree. If backup is specified, refuse an existing destination, require a remote URL, and clone it as a mirror before rewrite. `--push` or `--nudge-cache` requires a backup. | `src/ai_repo_sanitize/pipeline.py`; `tests/test_integration.py::test_full_sequence` | Go refuses shallow repositories and staged, unstaged or untracked changes before backup or rewrite; ignored files are outside that status check. Disposable tests check those refusals, existing destinations and failed clones. Additional backup and filesystem failure modes remain unverified. |
+| RW-02 | Obtain the selected branch tree, preview, call `git-filter-repo --force` with a message callback, compare selected branch trees, then scan all reachable refs for residual matches. Abort before publishing when verification fails. | `pipeline.py`, `rewrite.py`, `verify.py`; `test_full_sequence` | Go snapshots all existing local branch-tip trees and aborts if one changes or disappears; a side-branch failure test confirms the disposable remote remains unchanged. A fresh multi-ref fixture checks every mapped commit tree, including a merge and annotated tag. Historical-commit and tag-tree checks are not yet runtime gates; interruptions and additional ref formats need tests. |
+
+| RW-03 | `--push` explicitly requests publication. Restore `origin` if missing, fetch the branch, then push with a backup-bound explicit lease; propagate failures. | `publish.py`; `tests/test_platform.py::PublishTests`; local end-to-end test | Both paths require the post-rewrite commit to be in the residual-scan snapshot and push that exact ID. Both check backup/local tips and origin URLs, and use the backup tip as the remote lease. Disposable tests cover local and remote advances, unsynced tips and mismatched push URLs. Equivalent URL spellings and remaining concurrency/endpoint identity cases need review. |
+| RW-04 | When a remote parses as owner/repository, query contributors; the snapshot is informational. Token order is `GH_TOKEN`, then `GITHUB_TOKEN`. Python retries a transient network failure once but does not retry HTTP errors. | `platform.py`; `tests/test_platform.py` | Fake-transport tests cover Go request and response-read retries, HTTP errors, malformed responses, and token precedence. Go rejects responses larger than 4 MiB; Python has no equivalent size limit. Full API-response parity remains unverified. |
+| RW-05 | `--nudge-cache` is separately opt-in and may push a scratch branch and change the default branch, even without `--push`. This is not a read-only operation. | `platform.py::toggle_default_branch`; `pipeline.py` | Both paths restrict the API target to github.com, check origin against the backup and compare the live default branch. Both bind scratch creation to the verified commit, require a newly created ref, protect deletion with a lease, and attempt restore after an ambiguous switch. Fake-API and disposable-remote tests exercise refusal and recovery. Both have subprocess tests for SIGTERM after a fake switch; Python requires the main thread and restores its previous handler. SIGTERM during scratch creation may leave an orphan ref; external default-branch races, other signal timings and actual GitHub behavior remain unverified. Never test on a real remote. |
+
+For RW-02, both implementations now pass an explicit list of refs with
+replacement lookup disabled and select `--replace-refs update-no-add`. In
+disposable tests, a replacement ref introduced after enumeration survives
+unchanged and causes the post-rewrite check to refuse the push. This uses
+filter-repo's partial mode, which retains origin and reflogs and skips automatic
+garbage collection; old objects can remain. Other concurrent ref changes,
+partial-mode effects and replacement refs introduced at other timings are not
+proven safe.
+
+The README describes a mandatory backup as a design principle, but the current
+pipeline permits a local `rewrite` without a backup when neither `--push` nor
+`--nudge-cache` is set. Do not silently decide which policy is intended during
+porting. Likewise, a successful tree check covers the selected branch tip, not
+an independently verified tree for every rewritten commit or ref. Go's added
+branch-tip check is stricter but does not close that broader gap. These are
+contract questions for a deliberate safety review.
+
+## Migration completion gates
+
+The advisory documentation-coverage checker has an experimental Go port at
+`go/cmd/check-doc-coverage`. Its differential test compares the Python CLI on
+disposable commit ranges, errors and warning output. Both currently use their
+respective working-directory conventions: the Python script anchors Git to its
+own repository, whereas the Go command uses its current directory. The Python
+entry point previously ignored the CI-supplied arguments; it now forwards
+them. The claims checker also has an experimental Go port at
+`go/cmd/check-doc-claims`, with differential tests using explicit fixture
+roots. Its Python entry point previously ignored `--root`; it now forwards
+the argument. The Go command defaults to its working directory, whereas the
+Python script defaults to its own repository. CI exercises their differential
+tests. The commit-message checker also has an experimental Go port at
+`go/cmd/check-commit-messages`; differential tests cover message files,
+commit ranges, attribution, required labels and the Dependabot exemption.
+Argument-error text, unusual Unicode line separators and other edge cases
+remain unverified. An experimental URL verifier at `go/cmd/verify-urls` has
+offline tests for extraction, hidden files, HEAD-to-GET fallback, failures,
+and request retries. A differential fixture checks Unicode whitespace and
+line boundaries, including a fenced example. Its default root is the working directory; Python uses
+the script's repository. Network error messages and full extraction and
+redirect parity have not been established. None of the Go ports replaces a
+hook or workflow command. An experimental pull-request readiness checker at
+`go/cmd/check-pr-readiness` has differential tests with a fake GitHub CLI for
+passing, blocked, missing-check and unknown-check scenarios, including the
+approval option. CLI error text, malformed metadata, quoting and live GitHub
+behavior need further comparison. An experimental pull-request hygiene
+checker at `go/cmd/check-pr-hygiene` compares fake-CLI output and summaries
+with Python, including stale findings and the 1,000-pull refusal. Timestamp,
+error and live GitHub behavior need broader comparison. An experimental
+documentation validator at `go/cmd/validate-docs` compares selected clean,
+stale, broken-link, duplicate-heading, fenced-heading and workflow-map fixtures
+with Python. The existing Python fixture suite also runs against the Go
+validator: 17 findings tests exercise Go, while the usage-error test still
+exercises Python. Direct heading-slug comparisons cover selected Unicode,
+inline links and adjacent emphasis; they exposed and now guard a Go mismatch
+for multiple emphasized spans. More Markdown edge cases, errors and
+default-root behavior need broader parity testing. All seven maintainer commands now have experimental
+Go counterparts; none replaces its Python workflow or hook, and all need
+broader validation before cutover.
+
+- Share behavioral fixtures between implementations and compare structured
+  output, exit status, side effects, and relevant failure behavior. Preserve
+  existing tests until equivalent Go evidence exists.
+- Cover all seven Python maintenance scripts and their tests, hooks, scheduled
+  workflows, downstream usage, and release artifacts. This runtime matrix does
+  not cover those maintainer tools.
+- The current Go rewrite still depends on Python-based `git-filter-repo` and
+  embeds a Python callback. A Python-free rewrite engine is a separate design
+  and evidence decision; removing repository-owned Python alone is insufficient.
+  The [candidate design](python-free-rewrite-design.md) and its read-only
+  inventory experiment do not approve or implement a replacement writer.
+- Do not replace supported releases or remove Python until the failure, safety,
+  platform and distribution gaps above are closed and the documented validation
+  and review gates are updated.

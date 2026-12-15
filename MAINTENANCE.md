@@ -230,6 +230,9 @@ breaks anything.
 - **python-compat** — the same tests run with the stdlib runner across Python
   3.10 through 3.14, matching `requires-python`. The end-to-end rewrite test
   skips here (no uv/venv, so no git-filter-repo); everything else runs.
+- **go-experimental** — a pinned Go toolchain runs race-enabled tests and vet
+  for the parallel implementation. The supported package and release remain
+  Python; this job does not establish full migration parity.
 - **pr hygiene** — a five-minute scheduled/manual, read-only job that checks
   open PR review debt without re-running the full validation matrix or adding
   write-capable bot automation.
@@ -280,10 +283,17 @@ Maintainers who run it on a real repository should remember:
    after, and aborts when they differ.
 3. A residual scan re-checks every rewritten message for the pattern; a
    non-empty result aborts before any push.
-4. Publishing is **explicit** (`--push`) and uses `--force-with-lease` against
-   a freshly fetched tracking ref.
+4. Publishing is **explicit** (`--push`) and uses an explicit
+   `--force-with-lease` expectation from the mirror backup. The local tip must
+   match the backup before rewrite, and origin fetch/push URLs must match its
+   source. This can reject equivalent URL spellings.
 5. GitHub's contributors surfaces cache independently; the optional
    `--nudge-cache` default-branch toggle is a last resort and never automatic.
+
+The rewrite supplies an explicit ref list to filter-repo, enabling its partial
+mode. Old messages can remain in reflogs and unreachable objects; automatic
+garbage collection is skipped. The residual scan covers reachable refs, not
+all retained objects. Do not equate a clean scan with erasure from every copy.
 
 ## Troubleshooting
 
