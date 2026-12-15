@@ -32,6 +32,15 @@ type Report struct {
 	HaveContributors bool
 }
 
+var cloneMirror = func(remote, backup string) error {
+	_, err := git(filepath.Dir(backup), "clone", "--mirror", "--", remote, backup)
+	return err
+}
+
+var fetchContributors = contributors
+
+var rewriteNudge = nudge
+
 func statePath(backup string) (string, error) {
 	abs, err := absolute(backup)
 	if err != nil {
@@ -174,7 +183,7 @@ func Rewrite(p Plan) (Report, error) {
 		if err := os.MkdirAll(filepath.Dir(backup), 0755); err != nil {
 			return r, err
 		}
-		if _, err := git(filepath.Dir(work), "clone", "--mirror", "--", p.Remote, backup); err != nil {
+		if err := cloneMirror(p.Remote, backup); err != nil {
 			return r, err
 		}
 		if p.Push || p.Nudge {
@@ -355,7 +364,7 @@ func Rewrite(p Plan) (Report, error) {
 	}
 	owner, repo, ok := splitRemote(p.Remote)
 	if ok {
-		if names, err := contributors(owner, repo); err == nil {
+		if names, err := fetchContributors(owner, repo); err == nil {
 			r.Contributors = names
 			r.HaveContributors = true
 		} else {
@@ -385,7 +394,7 @@ func Rewrite(p Plan) (Report, error) {
 		}); err != nil {
 			return r, err
 		}
-		if err := nudge(work, owner, repo, p.Branch, verifiedTip); err != nil {
+		if err := rewriteNudge(work, owner, repo, p.Branch, verifiedTip); err != nil {
 			return r, err
 		}
 	}

@@ -2,9 +2,11 @@ package sanitize
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -161,5 +163,115 @@ func TestRewritePushRecordsCompletedMarker(t *testing.T) {
 		if abs, _ := filepath.Abs(backup); state["backup_dir"] != abs {
 			t.Fatalf("backup_dir=%v", state["backup_dir"])
 		}
+	}
+}
+
+func TestRewriteNudgeFailureRecordsNudgeStartedMarker(t *testing.T) {
+	if _, err := exec.LookPath("git-filter-repo"); err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	root := t.TempDir()
+	// Fake gh on PATH (Rewrite checks LookPath when nudge requested).
+	bindir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bindir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gh := filepath.Join(bindir, "gh")
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// Local bare "remote" holds the real commits; githubRemote is the identity
+	// string used for safety checks (no network).
+	githubRemote := "https://github.com/owner/repo.git"
+	runGit(t, root, "init", "-q", "--bare", "--initial-branch=master", "remote.git")
+	bare := filepath.Join(root, "remote.git")
+	runGit(t, root, "init", "-q", "--initial-branch=master", "work")
+	work := filepath.Join(root, "work")
+	runGit(t, work, "config", "user.name", "Fixture")
+	runGit(t, work, "config", "user.email", "fixture@example.invalid")
+	runGit(t, work, "commit", "--allow-empty", "-qm", "base", "-m", "Co-authored-by: Claude")
+	runGit(t, work, "remote", "add", "origin", githubRemote)
+	runGit(t, work, "push", "-q", bare, "master")
+	// Work origin stays github-shaped for verifyOrigin(backupSource) checks.
+	// Backup clone seam clones from local bare and rewrites backup origin to
+	// githubRemote so existing safety checks still execute.
+	backup := filepath.Join(root, "backup.git")
+
+	origClone := cloneMirror
+	origContrib := fetchContributors
+	origNudge := rewriteNudge
+	cloneMirror = func(remote, backupPath string) error {
+		if remote != githubRemote {
+			return fmt.Errorf("unexpected clone remote: %s", remote)
+		}
+		if _, err := git(filepath.Dir(backupPath), "clone", "--mirror", "--", bare, backupPath); err != nil {
+			return err
+		}
+		_, err := git(backupPath, "remote", "set-url", "origin", githubRemote)
+		return err
+	}
+	fetchContributors = func(owner, repo string) ([]string, error) {
+		return nil, fmt.Errorf("contributors disabled in test")
+	}
+	rewriteNudge = func(workDir, owner, repo, branch, verifiedTip string) error {
+		return fmt.Errorf("scratch push failed; outcome may be unknown")
+	}
+	t.Cleanup(func() {
+		cloneMirror = origClone
+		fetchContributors = origContrib
+		rewriteNudge = origNudge
+	})
+
+	before := runGit(t, root, "--git-dir", bare, "rev-parse", "refs/heads/master")
+
+	_, err := Rewrite(Plan{Work: work, Branch: "master", Remote: githubRemote, Backup: backup, Nudge: true})
+	if err == nil || !strings.Contains(err.Error(), "outcome may be unknown") {
+		t.Fatalf("expected nudge failure, got %v", err)
+	}
+	rewritten := runGit(t, work, "rev-parse", "refs/heads/master")
+	if rewritten == before {
+		t.Fatal("local tip did not change")
+	}
+	b, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatalf("read marker: %v", err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(b, &state); err != nil {
+		t.Fatalf("parse marker: %v", err)
+	}
+	if state["phase"] != "nudge-started" {
+		t.Fatalf("phase=%v", state["phase"])
+	}
+	if state["version"] != float64(1) {
+		t.Fatalf("version=%v", state["version"])
+	}
+	if state["pushed"] != false {
+		t.Fatalf("pushed=%v", state["pushed"])
+	}
+	if state["branch"] != "master" {
+		t.Fatalf("branch=%v", state["branch"])
+	}
+	if state["remote_url"] != githubRemote {
+		t.Fatalf("remote_url=%v", state["remote_url"])
+	}
+	if state["work_dir"] != work {
+		t.Fatalf("work_dir=%v", state["work_dir"])
+	}
+	if state["backup_dir"] != backup {
+		if abs, _ := filepath.Abs(backup); state["backup_dir"] != abs {
+			t.Fatalf("backup_dir=%v", state["backup_dir"])
+		}
+	}
+	if state["verified_tip"] != rewritten {
+		t.Fatalf("verified_tip=%v want %s", state["verified_tip"], rewritten)
+	}
+	if state["expected_remote"] != before {
+		t.Fatalf("expected_remote=%v want %s", state["expected_remote"], before)
+	}
+	if state["before_tree"] == "" || state["after_tree"] == "" {
+		t.Fatalf("missing trees: before=%v after=%v", state["before_tree"], state["after_tree"])
 	}
 }
