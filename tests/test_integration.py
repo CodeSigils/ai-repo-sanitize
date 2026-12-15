@@ -1009,6 +1009,32 @@ class RewritePreflightTest(unittest.TestCase):
                 pipeline.run_rewrite(RewritePlan(work_dir=shallow, branch="master"))
             self.assertIn("shallow repository", str(ctx.exception))
 
+    def test_missing_target_branch_refused_before_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            origin = Path(td) / "origin.git"
+            _git(Path(td), "init", "--bare", "--initial-branch=master", str(origin))
+            src = Path(td) / "src"
+            _git(Path(td), "clone", str(origin), str(src))
+            _git(src, "config", "user.name", "Tester")
+            _git(src, "config", "user.email", "t@example.com")
+            (src / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(src, "add", "f.txt")
+            _git(src, "commit", "-m", "chore: normal")
+            _git(src, "push", "origin", "HEAD:master")
+            backup = Path(td) / "missing-branch-backup.git"
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(
+                    RewritePlan(
+                        work_dir=src,
+                        branch="nope",
+                        remote_url=str(origin),
+                        backup_dir=backup,
+                        push=True,
+                    )
+                )
+            self.assertIn("target branch 'nope' does not exist", str(ctx.exception))
+            self.assertFalse(backup.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

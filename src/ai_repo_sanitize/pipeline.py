@@ -126,6 +126,30 @@ def _require_rewrite_ready(work: Path) -> None:
         )
 
 
+def _require_target_branch(work: Path, branch: str) -> str:
+    """Resolve the target branch tree before backup/mutation; fail closed."""
+    tree = git_utils.current_tree(work, branch)
+    if tree:
+        return tree
+    ref = git_utils.git(
+        work,
+        "--no-replace-objects",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        f"refs/heads/{branch}^{{commit}}",
+        check=False,
+    )
+    if ref.returncode != 0:
+        raise PipelineError(
+            f"target branch {branch!r} does not exist in {work}; "
+            "rewrite requires an existing local branch"
+        )
+    raise PipelineError(
+        f"target branch {branch!r} cannot be resolved to a tree in {work}"
+    )
+
+
 def run_rewrite(plan: RewritePlan) -> RewriteReport:
     """Execute the full guarded sequence; pushes only when ``plan.push``."""
     work = plan.work_dir.resolve()
@@ -146,6 +170,9 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         raise PipelineError("--nudge-cache requires a github.com HTTPS or SSH remote URL")
     if plan.nudge_cache and not gh_available():
         raise PipelineError("--nudge-cache requires the gh CLI")
+
+    before = _require_target_branch(work, plan.branch)
+    report.before_tree = before
 
     # Step 0 - mirror backup (the escape hatch). Refuse to overwrite one.
     if plan.backup_dir is not None:
@@ -178,11 +205,6 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
                 raise PipelineError("local branch does not match the backed-up remote tip")
     elif plan.push or plan.nudge_cache:
         raise PipelineError("rewrite with --push/--nudge-cache requires --backup-dir")
-
-    before = git_utils.current_tree(work, plan.branch)
-    if not before:
-        raise PipelineError(f"branch {plan.branch!r} does not exist in {work}")
-    report.before_tree = before
 
     # Step 1 - preview: exactly what the rewrite will drop.
     report.preview = git_utils.preview_matches(work)
