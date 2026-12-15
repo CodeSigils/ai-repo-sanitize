@@ -305,4 +305,38 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("missing-branch-rewrite-refused", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "repo")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", repo},
+			{"git", "-C", repo, "config", "user.name", "T"},
+			{"git", "-C", repo, "config", "user.email", "t@example.com"},
+			{"git", "-C", repo, "commit", "--allow-empty", "-m", "init"},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", repo, "--branch", "nope")
+		goExit, goOut := runCLI(t, root, nil, bin, "rewrite", "--path", repo, "--branch", "nope")
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "target branch", "nope", "does not exist", "rewrite requires an existing local branch"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
 }
