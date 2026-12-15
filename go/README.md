@@ -37,11 +37,11 @@ lease-protected. A subprocess test exercises SIGTERM with a fake `gh` and a
 local bare remote. Concurrent default-branch changes, other signal timings,
 and actual GitHub integration have not yet been verified.
 
-From this directory, run `go test ./...` and `go vet ./...`. The end-to-end
-rewrite test requires `git-filter-repo` on `PATH` and otherwise skips. From the
-repository root, `PATH="$PWD/.venv/bin:$PATH" go -C go test ./...` uses the
-development environment's installed tool when available. Run the existing
-repository validation gate as well.
+From this directory, run `gofmt -l .`, `go test ./...`, and `go vet ./...`. The
+end-to-end rewrite test requires `git-filter-repo` on `PATH` and otherwise
+skips. From the repository root, `PATH="$PWD/.venv/bin:$PATH" go -C go test ./...`
+uses the development environment's installed tool when available. Run the
+existing repository validation gate as well.
 
 The experimental Go tests and vet run in CI; the Go implementation is not
 wired into release artifacts. Before

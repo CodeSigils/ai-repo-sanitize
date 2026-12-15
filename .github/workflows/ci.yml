@@ -141,6 +141,14 @@ jobs:
           cache: false
       - name: Sync locked dev environment
         run: uv sync --locked
+      - name: Check experimental Go formatting
+        run: |
+          unformatted=$(gofmt -l go)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
       - name: Test experimental Go implementation
         run: PATH="$GITHUB_WORKSPACE/.venv/bin:$PATH" go -C go test -race ./...
       - name: Vet experimental Go implementation

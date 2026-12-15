@@ -230,9 +230,10 @@ breaks anything.
 - **python-compat** — the same tests run with the stdlib runner across Python
   3.10 through 3.14, matching `requires-python`. The end-to-end rewrite test
   skips here (no uv/venv, so no git-filter-repo); everything else runs.
-- **go-experimental** — a pinned Go toolchain runs race-enabled tests and vet
-  for the parallel implementation. The supported package and release remain
-  Python; this job does not establish full migration parity.
+- **go-experimental** — a pinned Go toolchain checks formatting (`gofmt`),
+  runs race-enabled tests, and runs vet for the parallel implementation. The
+  supported package and release remain Python; this job does not establish full
+  migration parity.
 - **pr hygiene** — a five-minute scheduled/manual, read-only job that checks
   open PR review debt without re-running the full validation matrix or adding
   write-capable bot automation.
