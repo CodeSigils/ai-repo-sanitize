@@ -510,3 +510,137 @@ func TestCheckPreviewMultiCommitOrderPortMatchesPython(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckPreviewMultiRefOrderPortMatchesPython(t *testing.T) {
+	python := "python3"
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	goDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyEnv := []string{"PYTHONPATH=" + filepath.Join(goDir, "..", "src")}
+	bin := filepath.Join(t.TempDir(), "ai-repo-sanitize")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/ai-repo-sanitize")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go port: %v\n%s", err, out)
+	}
+
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	run := func(name string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+	}
+	commit := func(date, msg string) {
+		t.Helper()
+		cmd := exec.Command("git", "-C", repo, "commit", "--allow-empty", "-m", msg)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("commit: %v\n%s", err, out)
+		}
+	}
+
+	run("git", "init", "--initial-branch", "master", repo)
+	run("git", "-C", repo, "config", "user.name", "Tester")
+	run("git", "-C", repo, "config", "user.email", "t@example.com")
+	commit("2026-01-01T00:00:00Z", "feat: base clean")
+	run("git", "-C", repo, "branch", "other")
+	commit("2026-01-02T00:00:00Z", "feat: master bad\n\nCo-authored-by: Claude <noreply@anthropic.com>\n")
+	run("git", "-C", repo, "checkout", "-q", "other")
+	commit("2026-01-03T00:00:00Z", "feat: other bad\n\nCo-authored-by: Claude <noreply@anthropic.com>\n")
+	run("git", "-C", repo, "checkout", "-q", "master")
+
+	t.Run("check-text-order", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", repo)
+		goExit, goOut := runCLI(t, repo, nil, bin, "check", "--path", repo)
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyOut != goOut {
+			t.Fatalf("output mismatch\npython:\n%q\ngo:\n%q", pyOut, goOut)
+		}
+		for _, want := range []string{"3 commit(s) scanned across all refs, 2 with AI attribution", "feat: other bad", "feat: master bad"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("output missing %q:\n%s", want, pyOut)
+			}
+		}
+		if strings.Index(pyOut, "feat: other bad") > strings.Index(pyOut, "feat: master bad") {
+			t.Fatalf("expected other before master (reverse chronological):\n%s", pyOut)
+		}
+		if strings.Contains(pyOut, "base clean") {
+			t.Fatalf("clean commit should not be reported:\n%s", pyOut)
+		}
+	})
+
+	t.Run("preview-text-order", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo)
+		goExit, goOut := runCLI(t, repo, nil, bin, "preview", "--path", repo)
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyOut != goOut {
+			t.Fatalf("output mismatch\npython:\n%q\ngo:\n%q", pyOut, goOut)
+		}
+		for _, want := range []string{"2 commit(s) would change across all refs:", "feat: other bad", "feat: master bad"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("output missing %q:\n%s", want, pyOut)
+			}
+		}
+		if strings.Index(pyOut, "feat: other bad") > strings.Index(pyOut, "feat: master bad") {
+			t.Fatalf("expected other before master (reverse chronological):\n%s", pyOut)
+		}
+	})
+
+	t.Run("check-json-order", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "check", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		if pyJSON["scanned_commit_count"] != float64(3) {
+			t.Fatalf("unexpected scanned_commit_count: %#v", pyJSON["scanned_commit_count"])
+		}
+		commits := pyJSON["offending_commits"].([]any)
+		if len(commits) != 2 {
+			t.Fatalf("expected 2 commits: %#v", commits)
+		}
+		first, _ := commits[0].(map[string]any)
+		second, _ := commits[1].(map[string]any)
+		if first["subject"] != "feat: other bad" || second["subject"] != "feat: master bad" {
+			t.Fatalf("unexpected order: %#v", commits)
+		}
+	})
+
+	t.Run("preview-json-order", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "preview", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		commits := pyJSON["matching_commits"].([]any)
+		if len(commits) != 2 {
+			t.Fatalf("expected 2 commits: %#v", commits)
+		}
+		first, _ := commits[0].(map[string]any)
+		second, _ := commits[1].(map[string]any)
+		if first["subject"] != "feat: other bad" || second["subject"] != "feat: master bad" {
+			t.Fatalf("unexpected order: %#v", commits)
+		}
+	})
+}
