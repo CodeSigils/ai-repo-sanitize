@@ -1,0 +1,70 @@
+package sanitize
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCLI(t *testing.T, dir string, env []string, args ...string) (int, string) {
+	t.Helper()
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return 0, string(out)
+	}
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return exitErr.ExitCode(), string(out)
+}
+
+func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
+	python := "python3"
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	goDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyEnv := []string{"PYTHONPATH=" + filepath.Join(goDir, "..", "src")}
+	bin := filepath.Join(t.TempDir(), "ai-repo-sanitize")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/ai-repo-sanitize")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go port: %v\n%s", err, out)
+	}
+
+	t.Run("bare-repo-check-refused", func(t *testing.T) {
+		root := t.TempDir()
+		bare := filepath.Join(root, "repo.git")
+		cmd := exec.Command("git", "init", "--bare", bare)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init --bare: %v\n%s", err, out)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", bare)
+		goExit, goOut := runCLI(t, root, nil, bin, "check", "--path", bare)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "bare repository is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+}
