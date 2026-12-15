@@ -226,3 +226,71 @@ remotes/repos, no real-history rewrite.
 | Signature/header/encoding spec | Keep: attribution fixtures, malformed/NUL/invalid-UTF-8 fail-closed tests. Add: byte-identical-non-message-field fixtures, signed commit/tag refusal-or-explicit-policy fixtures, unknown-header/encoding/non-UTF-8 cases. | Only intended message bytes change; unsupported signature/header/encoding shapes fail closed unless explicitly supported with fixtures. | `tests/fixtures/attribution-cases.json`, Py/Go tests, contract/design doc | Linux CI required; macOS before cutover; **partial**. |
 | Differential oracle | Keep: canonical Python gate + shared fixtures + maintainer-port differential tests + Go race/vet. Add: rewrite/publish side-effect parity, exit/output/error-class matrix, intentional-difference ledger, supported-platform runs. | Same input => same safety-relevant outcome (or documented intentional difference) across supported implementations/platforms. | pytest/ruff/ty/docs scripts, `go/*_port_test.go`, CI workflow | Linux+macOS matrix before cutover; **partial**. |
 | Cutover gate | No code fixture; release/process checklist. | All rows above green on supported platforms; design reviewed/approved; Python-free endpoint proven; maintainer/gates/release/downstream docs updated; explicit delivery/cutover authorization recorded. | handoff + contract + CI/release docs | Linux+macOS; **blocked**. |
+
+## Go nudge-started boundary fixture seam (design, not implemented)
+
+Goal (when implemented): a disposable local Go test proving `Rewrite()` writes
+the `nudge-started` phase marker and leaves it on an ambiguous nudge failure,
+with the same safety-relevant marker fields as the Python oracle
+(`tests/test_integration.py::EndToEndRewriteTest::test_nudge_failure_records_nudge_started_marker`).
+
+Why blocked now (current coupling in `go/rewrite.go` / nudge path):
+- `Rewrite()` requires `--nudge-cache` => backup + github.com remote target +
+  `gh` on PATH before rewrite work.
+- Backup clone uses `p.Remote` as source (`git clone --mirror -- <p.Remote> <backup>`),
+  then verifies backup source matches work origin and (for nudge) matches the
+  GitHub API target; later nudge still verifies origin and reads/pushes via
+  `origin`/`gh api --hostname github.com`.
+- `p.Remote` is therefore coupled as both GitHub-target identity and clone
+  source identity. A github.com-shaped URL is not a local clonable path; a
+  local path is not a github.com target.
+- The nudge side effect itself is already unit-testable through `runNudge()`
+  (`go/nudge_test.go`), but `Rewrite()` has no injectable boundary for the
+  nudge call or for the GitHub/backup/gh preconditions.
+
+Minimal seam options (smallest first):
+
+1. **Fake-`gh` + local clonable github.com-shaped source (no production seam, preferred probe).**
+   Provide a test `gh` executable on PATH that answers `api .../repos/... --jq .default_branch`
+   and fails the PATCH in a controlled way; use a local bare remote that is
+   clonable as the backup source while satisfying the github.com target parse.
+   Only viable if the remote coupling can be satisfied without changing safety
+   checks (e.g. clone from local path but pass github.com target separately) -
+   currently not possible because `p.Remote` is one field. This confirms a seam
+   or plan-field split is required.
+
+2. **Package-private test seam for the nudge external effect (minimal code change).**
+   Add `var rewriteNudge = nudge` (or equivalent) in `go/rewrite.go` and call it
+   from `Rewrite()`; tests override/restore it. This removes the real
+   gh/scratch-push side effect but does **not** remove pre-nudge checks
+   (github.com target, gh present, backup clone from remote, backup-source/origin
+   verification, expected tip checks). The test would still need a fake `gh` on
+   PATH and a remote value/layout that passes all existing safety checks. Useful
+   only together with option 3 or a fixture that truly satisfies those checks.
+
+3. **Split "clone source" from "GitHub nudge target" in Plan (explicit, reviewable).**
+   Add an explicit field used only for backup-clone source / API target
+   separation (naming must make safety meaning obvious; no ambiguous overload).
+   Production path keeps one-value behavior by default. Tests can set a local
+   clonable backup source while keeping a github.com API target string. Safety
+   constraints: origin/backup-source verification must still bind to the declared
+   source; github.com host validation remains required; no real network.
+
+Safety constraints (required for any implementation):
+- No production behavior change; default CLI/config path unchanged.
+- Do not bypass github.com host validation, backup-source/origin verification,
+  expected-remote/verified-tip checks, or "no nudge without backup" rule.
+- Do not weaken refusal on invalid/non-github targets.
+- No real GitHub network, no real gh auth dependency; fixture uses disposable
+  local repos and a controlled fake `gh` on PATH only when needed.
+- Seam must be package-private/test-only (unexported var reset by test cleanup,
+  or build-tagged test hook). No unsafe public API.
+- Test must assert marker schema/fields (`phase=nudge-started`, version,
+  branch, work_dir, backup_dir, remote_url, verified_tip, expected_remote,
+  before_tree, after_tree, pushed) and that failure leaves marker (no
+  `completed` overwrite).
+
+Acceptance (future slice, not this doc): add
+`TestRewriteNudgeFailureRecordsNudgeStartedMarker` in Go tests with disposable
+local fixture; passes under `go test -race ./...`; docs row updated from
+"boundary-specific Go fixture evidence still missing" to evidenced.
