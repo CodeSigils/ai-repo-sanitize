@@ -275,3 +275,77 @@ func TestRewriteNudgeFailureRecordsNudgeStartedMarker(t *testing.T) {
 		t.Fatalf("missing trees: before=%v after=%v", state["before_tree"], state["after_tree"])
 	}
 }
+
+func TestRewriteFailureAfterBackupLeavesBackupReadyMarker(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "-q", "--initial-branch=master", "work")
+	work := filepath.Join(root, "work")
+	runGit(t, work, "config", "user.name", "Fixture")
+	runGit(t, work, "config", "user.email", "fixture@example.invalid")
+	runGit(t, work, "commit", "--allow-empty", "-qm", "base", "-m", "Co-authored-by: Claude")
+	backup := filepath.Join(root, "backup.git")
+	remote := filepath.Join(root, "remote.git")
+	runGit(t, root, "init", "-q", "--bare", "--initial-branch=master", remote)
+	runGit(t, work, "remote", "add", "origin", remote)
+	runGit(t, work, "push", "-q", "-u", "origin", "master")
+	before := runGit(t, work, "rev-parse", "HEAD")
+
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho 'simulated filter-repo failure' >&2\nexit 17\n"
+	if err := os.WriteFile(filepath.Join(fake, "git-filter-repo"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup})
+	if err == nil {
+		t.Fatal("expected rewrite failure")
+	}
+	if !strings.Contains(err.Error(), "simulated filter-repo failure") && !strings.Contains(err.Error(), "git filter-repo failed") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatalf("backup missing: %v", err)
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+		t.Fatal("remote history changed")
+	}
+
+	b, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatalf("read marker: %v", err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(b, &state); err != nil {
+		t.Fatalf("parse marker: %v", err)
+	}
+	if state["phase"] != "backup-ready" {
+		t.Fatalf("phase=%v", state["phase"])
+	}
+	if state["version"] != float64(1) {
+		t.Fatalf("version=%v", state["version"])
+	}
+	if state["branch"] != "master" {
+		t.Fatalf("branch=%v", state["branch"])
+	}
+	if state["remote_url"] != remote {
+		t.Fatalf("remote_url=%v", state["remote_url"])
+	}
+	if state["work_dir"] != work {
+		t.Fatalf("work_dir=%v", state["work_dir"])
+	}
+	if state["backup_dir"] != backup {
+		if abs, _ := filepath.Abs(backup); state["backup_dir"] != abs {
+			t.Fatalf("backup_dir=%v", state["backup_dir"])
+		}
+	}
+	if state["before_tree"] == "" {
+		t.Fatalf("before_tree missing: %v", state["before_tree"])
+	}
+	if state["expected_remote"] != "" {
+		t.Fatalf("expected_remote=%v", state["expected_remote"])
+	}
+}
