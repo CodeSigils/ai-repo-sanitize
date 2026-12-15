@@ -32,6 +32,42 @@ type Report struct {
 	HaveContributors bool
 }
 
+func statePath(backup string) (string, error) {
+	abs, err := absolute(backup)
+	if err != nil {
+		return "", err
+	}
+	return abs + ".rewrite-state.json", nil
+}
+
+func writeState(backup string, fields map[string]any) error {
+	if backup == "" {
+		return nil
+	}
+	path, err := statePath(backup)
+	if err != nil {
+		return err
+	}
+	absBackup, err := absolute(backup)
+	if err != nil {
+		return err
+	}
+	payload := map[string]any{"version": 1, "backup_dir": absBackup}
+	for k, v := range fields {
+		payload[k] = v
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 func Rewrite(p Plan) (Report, error) {
 	r := Report{}
 	var expectedRemote, backupSource string
@@ -140,6 +176,16 @@ func Rewrite(p Plan) (Report, error) {
 			}
 		}
 	}
+	if err := writeState(p.Backup, map[string]any{
+		"phase":           "backup-ready",
+		"work_dir":        work,
+		"branch":          p.Branch,
+		"remote_url":      p.Remote,
+		"before_tree":     r.Before,
+		"expected_remote": expectedRemote,
+	}); err != nil {
+		return r, err
+	}
 	r.Preview, err = Preview(work)
 	if err != nil {
 		return r, err
@@ -178,6 +224,16 @@ func Rewrite(p Plan) (Report, error) {
 	if err != nil {
 		return r, fmt.Errorf("git filter-repo failed: %w: %s", err, strings.TrimSpace(string(output)))
 	}
+	if err := writeState(p.Backup, map[string]any{
+		"phase":           "rewritten-unverified",
+		"work_dir":        work,
+		"branch":          p.Branch,
+		"remote_url":      p.Remote,
+		"before_tree":     r.Before,
+		"expected_remote": expectedRemote,
+	}); err != nil {
+		return r, err
+	}
 	afterRefs, err := refFingerprint(work)
 	if err != nil {
 		return r, err
@@ -209,6 +265,18 @@ func Rewrite(p Plan) (Report, error) {
 	if len(residual) != 0 {
 		return r, fmt.Errorf("attribution still present in %d commit(s); refusing to continue", len(residual))
 	}
+	if err := writeState(p.Backup, map[string]any{
+		"phase":           "verified",
+		"work_dir":        work,
+		"branch":          p.Branch,
+		"remote_url":      p.Remote,
+		"before_tree":     r.Before,
+		"after_tree":      r.After,
+		"verified_tip":    verifiedTip,
+		"expected_remote": expectedRemote,
+	}); err != nil {
+		return r, err
+	}
 	if p.Push {
 		if _, err := git(work, "remote", "get-url", "origin"); err != nil {
 			if _, err := git(work, "remote", "add", "origin", p.Remote); err != nil {
@@ -225,10 +293,34 @@ func Rewrite(p Plan) (Report, error) {
 		if err != nil || strings.TrimSpace(string(current)) != verifiedTip {
 			return r, fmt.Errorf("local branch changed after verification; refusing to push")
 		}
+		if err := writeState(p.Backup, map[string]any{
+			"phase":           "publish-started",
+			"work_dir":        work,
+			"branch":          p.Branch,
+			"remote_url":      p.Remote,
+			"before_tree":     r.Before,
+			"after_tree":      r.After,
+			"verified_tip":    verifiedTip,
+			"expected_remote": expectedRemote,
+		}); err != nil {
+			return r, err
+		}
 		if _, err := git(work, "push", "--force-with-lease="+ref+":"+expectedRemote, "origin", verifiedTip+":"+ref); err != nil {
 			return r, err
 		}
 		r.Pushed = true
+		if err := writeState(p.Backup, map[string]any{
+			"phase":           "pushed",
+			"work_dir":        work,
+			"branch":          p.Branch,
+			"remote_url":      p.Remote,
+			"before_tree":     r.Before,
+			"after_tree":      r.After,
+			"verified_tip":    verifiedTip,
+			"expected_remote": expectedRemote,
+		}); err != nil {
+			return r, err
+		}
 	}
 	owner, repo, ok := splitRemote(p.Remote)
 	if ok {
@@ -249,9 +341,35 @@ func Rewrite(p Plan) (Report, error) {
 		if err := verifyOrigin(work, backupSource); err != nil {
 			return r, err
 		}
+		if err := writeState(p.Backup, map[string]any{
+			"phase":           "nudge-started",
+			"work_dir":        work,
+			"branch":          p.Branch,
+			"remote_url":      p.Remote,
+			"before_tree":     r.Before,
+			"after_tree":      r.After,
+			"verified_tip":    verifiedTip,
+			"expected_remote": expectedRemote,
+			"pushed":          r.Pushed,
+		}); err != nil {
+			return r, err
+		}
 		if err := nudge(work, owner, repo, p.Branch, verifiedTip); err != nil {
 			return r, err
 		}
+	}
+	if err := writeState(p.Backup, map[string]any{
+		"phase":           "completed",
+		"work_dir":        work,
+		"branch":          p.Branch,
+		"remote_url":      p.Remote,
+		"before_tree":     r.Before,
+		"after_tree":      r.After,
+		"verified_tip":    verifiedTip,
+		"expected_remote": expectedRemote,
+		"pushed":          r.Pushed,
+	}); err != nil {
+		return r, err
 	}
 	return r, nil
 }
