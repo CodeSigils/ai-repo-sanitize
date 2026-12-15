@@ -127,4 +127,46 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("missing attribution finding\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("allow-bodyless-message-file-pass", func(t *testing.T) {
+		dir := t.TempDir()
+		msg := filepath.Join(dir, "msg.txt")
+		if err := os.WriteFile(msg, []byte("fix: thing\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", msg, "--allow-bodyless")
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", msg, "--allow-bodyless")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 1 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
+
+	t.Run("dependabot-author-bodyless-range-pass", func(t *testing.T) {
+		root := initCommitRepo(t)
+		if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("base\nmore\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"git", "-C", root, "add", "."},
+			{"git", "-C", root, "-c", "user.name=dependabot[bot]", "-c", "user.email=49699333+dependabot[bot]@users.noreply.github.com", "commit", "-m", "chore: bump dep"},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+		pyExit, pyOut := runCommitMessages(t, root, pyEnv, python, script, "--base", "HEAD^", "--head", "HEAD")
+		goExit, goOut := runCommitMessages(t, root, nil, bin, "--base", "HEAD^", "--head", "HEAD")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 1 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
 }
