@@ -348,6 +348,18 @@ rewrite runs it also writes `<backup>.rewrite-state.json` next to the backup as
 a durable phase marker for operator inspection (see
 `docs/reference/python-free-rewrite-design.md` for phase meanings and
 operator-action recovery/discard guidance); it keeps no other state files.
+
+Inspect a marker (read-only):
+
+```sh
+python3 -m json.tool -- <backup>.rewrite-state.json
+```
+
+Read `phase` (and `pushed` / `verified_tip` / `expected_remote` when present),
+then follow the recovery/discard table in
+`docs/reference/python-free-rewrite-design.md`. Do not auto-retry after
+`publish-started` or `nudge-started`.
+
 Durable repository state is git history — the mirror backup, the rewritten
 clone, and the branch that was force-pushed. Clean up scratch directories
 (`/tmp/attribution-cleanup*`-style paths) after a successful run.
