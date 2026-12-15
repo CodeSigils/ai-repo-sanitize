@@ -245,6 +245,20 @@ contract changes.
     covered by fixtures, concurrent ref transactions, crash consistency, or
     real-remote behavior.
 
+  - **Custom ref namespace injected during filter-repo (2026-12-15, disposable
+    local fixture)** — Same failure-injection shape, but the wrapper created
+    `refs/keep-around/injected` pointing to a commit containing
+    `Co-authored-by: Claude` during filter-repo. The rewrite failed closed with
+    "attribution still present in refs/keep-around/injected...", the remote
+    branch remained unchanged, the injected custom ref was not published to the
+    remote, and the local ref was preserved. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_custom_ref_added_during_filter_is_not_published_or_lost`.
+    This extends observed fail-closed evidence to a custom keep-around ref
+    namespace. It does not prove safety for object mutation during rewrite,
+    replacement-object races at all timings, every possible custom ref
+    namespace, concurrent ref transactions, crash consistency, or real-remote
+    behavior.
+
   - **Experimental Go CI (checked 2026-12-13)** — [Go's release
     history](https://go.dev/doc/devel/release) lists 1.27.5 as a supported
     security release. [setup-go's documentation](https://github.com/actions/setup-go/blob/d8cbb8045d7f43706b9177cceb36c1f91a6644d5/README.md)
