@@ -31,6 +31,10 @@ func git(dir string, args ...string) ([]byte, error) {
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		bare, bareErr := git(dir, "rev-parse", "--is-bare-repository")
+		if bareErr == nil && strings.TrimSpace(string(bare)) == "true" {
+			return fmt.Errorf("bare repository is not supported: %s", dir)
+		}
 		return fmt.Errorf("not a git repository: %s", dir)
 	}
 	return nil

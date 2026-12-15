@@ -976,6 +976,14 @@ class MalformedEncodingTest(unittest.TestCase):
 
 
 class RewritePreflightTest(unittest.TestCase):
+    def test_bare_repository_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bare = Path(td) / "repo.git"
+            _git(Path(td), "init", "--bare", "--initial-branch=master", str(bare))
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(RewritePlan(work_dir=bare, branch="master"))
+            self.assertIn("bare repository is not supported", str(ctx.exception))
+
     def test_dirty_worktree_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             work = Path(td) / "repo"

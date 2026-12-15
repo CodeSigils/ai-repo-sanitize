@@ -62,6 +62,9 @@ class RewriteReport:
 def _require_git_repo(work: Path) -> None:
     result = git_utils.git(work, "rev-parse", "--is-inside-work-tree", check=False)
     if result.returncode != 0 or result.stdout.strip() != "true":
+        bare = git_utils.git(work, "rev-parse", "--is-bare-repository", check=False)
+        if bare.returncode == 0 and bare.stdout.strip() == "true":
+            raise PipelineError(f"bare repository is not supported: {work}")
         raise PipelineError(f"not a git repository: {work}")
 
 

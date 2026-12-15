@@ -321,3 +321,13 @@ func TestRewriteRejectsUnbornHead(t *testing.T) {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
 }
+
+func TestRewriteRejectsBareRepository(t *testing.T) {
+	root := t.TempDir()
+	bare := filepath.Join(root, "repo.git")
+	runGit(t, root, "init", "--bare", "--initial-branch=master", bare)
+	report, err := Rewrite(Plan{Work: bare, Branch: "master"})
+	if err == nil || !strings.Contains(err.Error(), "bare repository is not supported") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}
