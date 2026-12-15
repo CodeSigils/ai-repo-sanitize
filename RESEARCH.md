@@ -33,6 +33,27 @@ contract changes.
 - **GitHub contributors cache**: the API/Insights surface may lag a force-push for hours; there
   is no supported flush command. `PATCH /repos/{owner}/{repo}` accepts `default_branch` — the
   basis for the opt-in `--nudge-cache` last resort, which is never automatic.
+- **GitHub stale-contributor sidebar vs reachable attribution (2026-12-15, observed reports)**:
+  community reports (#205858, #201982, #205779, #204093, #202538, #202540, #198886) show
+  the homepage Contributors sidebar can remain stale after cleanup/history rewrite while REST
+  contributors, Insights, and reachable commit history appear clean. Distinguish two cases
+  before treating it as a cache bug: (A) attribution still reachable via retained refs such as
+  `refs/pull/*/head` (squash-merged PR refs); rewriting `main` does not clear them, and the
+  sidebar can count co-authors while REST/Insights count authors by email (an unlinked
+  `noreply@anthropic.com` trailer can be mis-attributed to an unrelated account name match,
+  e.g. `@claude` id 81847 in #202538). Diagnostic:
+  `git clone --bare <repo> && cd <repo>.git && git fetch origin '+refs/pull/*:refs/pull/*' && git log --all --format='%B' | grep -i 'co-authored-by:.*anthropic'`.
+  (B) True stale cache/index with no trailer/author reachable in any ref (including PR
+  refs/tags): no public rebuild API; reports show wait/nudges/support-staff refresh only.
+  Staff guidance in #205858 cites docs (~24h after force-push/history rewrite, then contact
+  support). Primary reports: https://github.com/orgs/community/discussions/205858,
+  https://github.com/orgs/community/discussions/201982,
+  https://github.com/orgs/community/discussions/205779,
+  https://github.com/orgs/community/discussions/204093,
+  https://github.com/orgs/community/discussions/202538,
+  https://github.com/orgs/community/discussions/202540,
+  https://github.com/orgs/community/discussions/198886. This is operator-evidence nuance, not
+  a sanitizer pattern-detection change.
 - **GitHub Actions does not support YAML anchors/aliases in workflow files.**
   Empirically verified 2026-10-09: run 37915474228 on this repo failed with
   "This run likely failed because of a workflow file issue" and *zero jobs*
