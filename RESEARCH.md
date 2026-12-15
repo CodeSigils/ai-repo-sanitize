@@ -291,6 +291,18 @@ contract changes.
     interruption, concurrent remote mutation during transport, or real-remote
     behavior.
 
+  - **Corrupted injected loose object during filter-repo (2026-12-15, disposable
+    local fixture)** — A wrapper injected `refs/keep-around/injected` during
+    filter-repo and then corrupted that injected commit's loose object file
+    before exec'ing `git-filter-repo`. The command failed closed (nonzero), the
+    remote master ref remained unchanged, and the injected ref was not published
+    to the remote. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_corrupted_injected_object_during_filter_fails_closed`.
+    This covers a corrupted/unreadable loose object case in the rewrite window.
+    It does not prove safety for silent valid-object mutation, replacement-object
+    races at all timings, concurrent ref transactions, crash consistency, or
+    real-remote behavior.
+
   - **Experimental Go CI (checked 2026-12-13)** — [Go's release
     history](https://go.dev/doc/devel/release) lists 1.27.5 as a supported
     security release. [setup-go's documentation](https://github.com/actions/setup-go/blob/d8cbb8045d7f43706b9177cceb36c1f91a6644d5/README.md)

@@ -636,6 +636,62 @@ class EndToEndRewriteTest(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(local_injected, injected)
 
+    def test_corrupted_injected_object_during_filter_fails_closed(self) -> None:
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        tree = subprocess.run(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=self.work, capture_output=True,
+            text=True, check=True,
+        ).stdout.strip()
+        injected = subprocess.run(
+            ["git", "commit-tree", tree, "-m", "late", "-m", "Co-authored-by: Claude"],
+            cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        executable = shutil.which("git-filter-repo") or str(
+            Path(sys.executable).parent / "git-filter-repo"
+        )
+        fake = self.root / "fakebin-corrupt-object"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'git update-ref "refs/keep-around/injected" "$TEST_INJECTED" || exit $?\n'
+            'prefix=$(printf \'%s\' "$TEST_INJECTED" | cut -c1-2)\n'
+            'suffix=$(printf \'%s\' "$TEST_INJECTED" | cut -c3-)\n'
+            'obj=".git/objects/$prefix/$suffix"\n'
+            'printf broken > "$obj" || exit $?\n'
+            'exec "$TEST_FILTER" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_INJECTED": injected,
+            "TEST_FILTER": executable,
+        })
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir",
+             str(self.root / "corrupt-object-backup.git"), "--push"],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        remote_master = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote_master, before)
+        remote_injected = subprocess.run(
+            [
+                "git", "--git-dir", str(self.bare), "rev-parse", "--verify",
+                "refs/keep-around/injected",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(remote_injected.returncode, 0)
+
     def test_push_is_bound_to_verified_commit_when_local_branch_changes(self) -> None:
         real_git = shutil.which("git")
         self.assertIsNotNone(real_git)
