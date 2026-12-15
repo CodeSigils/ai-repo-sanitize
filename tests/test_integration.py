@@ -104,9 +104,17 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertTrue(state_path.exists(), state_path)
         import json
         state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["version"], 1)
         self.assertEqual(state["phase"], "completed")
         self.assertTrue(state["pushed"])
+        self.assertEqual(state["branch"], "master")
+        self.assertEqual(state["remote_url"], str(self.bare))
+        self.assertEqual(state["work_dir"], str(self.work.resolve()))
+        self.assertEqual(state["backup_dir"], str(backup.resolve()))
         self.assertIsNotNone(state.get("verified_tip"))
+        self.assertIsNotNone(state.get("expected_remote"))
+        self.assertIsNotNone(state.get("before_tree"))
+        self.assertEqual(state.get("after_tree"), state.get("before_tree"))
 
         # The rewritten remote: agent attribution gone, human co-author kept,
         # tree identical to the pre-rewrite tree.
@@ -250,9 +258,17 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertTrue(state_path.exists(), state_path)
         import json
         state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["version"], 1)
         self.assertEqual(state["phase"], "nudge-started")
+        self.assertEqual(state["branch"], "master")
         self.assertEqual(state["remote_url"], "https://github.com/owner/repo")
+        self.assertEqual(state["work_dir"], str(self.work.resolve()))
+        self.assertEqual(state["backup_dir"], str(backup.resolve()))
+        self.assertFalse(state["pushed"])
         self.assertIsNotNone(state.get("verified_tip"))
+        self.assertIsNotNone(state.get("expected_remote"))
+        self.assertIsNotNone(state.get("before_tree"))
+        self.assertEqual(state.get("after_tree"), state.get("before_tree"))
 
     def test_push_refuses_mismatched_destination_before_rewrite(self) -> None:
         other = self.root / "other.git"
