@@ -288,3 +288,34 @@ func TestCheckPreviewJSONPortMatchesPython(t *testing.T) {
 		}
 	})
 }
+
+func TestCLIVersionPortMatchesPython(t *testing.T) {
+	python := "python3"
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	goDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyEnv := []string{"PYTHONPATH=" + filepath.Join(goDir, "..", "src")}
+	bin := filepath.Join(t.TempDir(), "ai-repo-sanitize")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/ai-repo-sanitize")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go port: %v\n%s", err, out)
+	}
+
+	root := t.TempDir()
+	pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "--version")
+	goExit, goOut := runCLI(t, root, nil, bin, "--version")
+	if pyExit != goExit || pyExit != 0 {
+		t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+	}
+	if strings.TrimSpace(pyOut) != strings.TrimSpace(goOut) {
+		t.Fatalf("output mismatch\npython:\n%q\ngo:\n%q", pyOut, goOut)
+	}
+	if !strings.Contains(pyOut, "ai-repo-sanitize") {
+		t.Fatalf("unexpected version output: %q", pyOut)
+	}
+}
