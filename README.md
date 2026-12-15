@@ -132,8 +132,10 @@ touches the remote only when you pass `--push` (via `--force-with-lease`).
 not already exist. For `--push`, supply a full remote URL or an absolute local
 path. The local branch tip must match the backup, and the origin fetch and push
 URLs must match the backup source. The push uses that backed-up tip as its
-explicit lease; equivalent URL spellings may be rejected. Run `check` and
-`preview` first to see exactly what would change.
+explicit lease; equivalent URL spellings may be rejected. The tool does not
+currently provide an automated restore command; recovery from the mirror backup
+is a manual operator action. Run `check` and `preview` first to see exactly
+what would change.
 
 Rewrite uses filter-repo's partial mode with a captured list of refs. Reflogs
 and old objects can retain original messages, and the tool does not run

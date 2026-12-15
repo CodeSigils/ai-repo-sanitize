@@ -278,7 +278,9 @@ The tool's own `rewrite` command is the safe wrapper around `git filter-repo`.
 Maintainers who run it on a real repository should remember:
 
 1. A **mirror backup** is created before anything is rewritten — it is the
-   escape hatch. Never skip it.
+   escape hatch. Never skip it. The tool does not currently provide an
+   automated restore command; recovery from the mirror backup is a manual
+   operator action.
 2. The rewrite is **message-only**; the gate compares the tree SHA before and
    after, and aborts when they differ.
 3. A residual scan re-checks every rewritten message for the pattern; a
