@@ -53,6 +53,25 @@ func TestRewriteWritesPhaseMarkerForBackupRun(t *testing.T) {
 			t.Fatalf("backup_dir=%v", state["backup_dir"])
 		}
 	}
+	if state["work_dir"] != work {
+		t.Fatalf("work_dir=%v", state["work_dir"])
+	}
+	if state["branch"] != "master" {
+		t.Fatalf("branch=%v", state["branch"])
+	}
+	if state["remote_url"] != remote {
+		t.Fatalf("remote_url=%v", state["remote_url"])
+	}
+	if state["before_tree"] == "" || state["after_tree"] == "" {
+		t.Fatalf("missing trees: before=%v after=%v", state["before_tree"], state["after_tree"])
+	}
+	if state["expected_remote"] != "" {
+		t.Fatalf("expected_remote should be empty for no-push: %v", state["expected_remote"])
+	}
+	rewritten := runGit(t, work, "rev-parse", "refs/heads/master")
+	if state["verified_tip"] != rewritten {
+		t.Fatalf("verified_tip=%v want %s", state["verified_tip"], rewritten)
+	}
 }
 
 func TestRewriteWithoutBackupDoesNotWritePhaseMarker(t *testing.T) {
@@ -128,5 +147,19 @@ func TestRewritePushRecordsCompletedMarker(t *testing.T) {
 	}
 	if state["before_tree"] != report.Before || state["after_tree"] != report.After {
 		t.Fatalf("trees marker=%v report before=%s after=%s", state, report.Before, report.After)
+	}
+	if state["branch"] != "master" {
+		t.Fatalf("branch=%v", state["branch"])
+	}
+	if state["remote_url"] != remote {
+		t.Fatalf("remote_url=%v want %s", state["remote_url"], remote)
+	}
+	if state["work_dir"] != work {
+		t.Fatalf("work_dir=%v want %s", state["work_dir"], work)
+	}
+	if state["backup_dir"] != backup {
+		if abs, _ := filepath.Abs(backup); state["backup_dir"] != abs {
+			t.Fatalf("backup_dir=%v", state["backup_dir"])
+		}
 	}
 }
