@@ -260,6 +260,58 @@ class EndToEndRewriteTest(unittest.TestCase):
             ).stdout.strip()
             self.assertEqual(actual, expected)
 
+    def test_push_failure_after_rewrite_leaves_remote_unchanged(self) -> None:
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        fake = self.root / "fake-push-fail"
+        fake.mkdir()
+        wrapper = fake / "git"
+        wrapper.write_text(
+            '#!/bin/sh\nfor arg in "$@"; do if [ "$arg" = "push" ]; then '
+            'echo "simulated push failure" >&2; exit 23; fi; done\n'
+            'exec "$TEST_GIT" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_GIT": str(real_git),
+        })
+        backup = self.root / "backup-push-fail.git"
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("git push failed", result.stderr)
+        remote = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote, original)
+        backup_tip = subprocess.run(
+            ["git", "--git-dir", str(backup), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(backup_tip, original)
+        local = subprocess.run(
+            ["git", "-C", str(self.work), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertNotEqual(local, original)
+        log = subprocess.run(
+            ["git", "-C", str(self.work), "log", "--format=%B"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        self.assertNotIn("Co-authored-by: Claude", log)
+        self.assertNotIn("Ultraworked", log)
+        self.assertIn("Co-authored-by: Pat <pat@example.com>", log)
+
     def test_replacement_added_before_filter_is_not_published_or_lost(self) -> None:
         before = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,

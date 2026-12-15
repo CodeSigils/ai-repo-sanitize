@@ -259,6 +259,17 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Push failure after local rewrite (2026-12-15, disposable local fixture)**
+    — A fake `git` wrapper made `git push` fail after the rewrite completed
+    locally. The command failed closed (`git push failed`), the remote
+    master ref and mirror-backup tip remained at the original commit, and the
+    local worktree was rewritten (AI co-author/Ultraworked trailer removed,
+    human co-author preserved). Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_push_failure_after_rewrite_leaves_remote_unchanged`.
+    This covers a publish-boundary failure postcondition, not mid-push
+    interruption, concurrent remote mutation during transport, or real-remote
+    behavior.
+
   - **Experimental Go CI (checked 2026-12-13)** — [Go's release
     history](https://go.dev/doc/devel/release) lists 1.27.5 as a supported
     security release. [setup-go's documentation](https://github.com/actions/setup-go/blob/d8cbb8045d7f43706b9177cceb36c1f91a6644d5/README.md)
