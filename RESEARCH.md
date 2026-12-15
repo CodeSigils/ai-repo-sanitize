@@ -229,11 +229,21 @@ contract changes.
     unchanged, the injected note ref was not published to the remote, and the
     local note ref was preserved. Evidence:
     `tests/test_integration.py::EndToEndRewriteTest::test_note_ref_added_during_filter_is_not_published_or_lost`.
-    This extends observed fail-closed evidence to the notes namespace. It does
-    not prove safety for object mutation during rewrite, replacement-object
-    races at all timings, other non-branch namespaces (for example
-    remote-tracking/custom refs not covered by fixtures), concurrent ref
-    transactions, crash consistency, or real-remote behavior.
+    This extends observed fail-closed evidence to the notes namespace.
+
+  - **Remote-tracking ref injected during filter-repo (2026-12-15, disposable
+    local fixture)** — Same failure-injection shape, but the wrapper created
+    `refs/remotes/origin/injected` pointing to a commit containing
+    `Co-authored-by: Claude` during filter-repo. The rewrite failed closed with
+    "attribution still present in refs/remotes/origin/injected...", the remote
+    branch remained unchanged, the injected remote-tracking ref was not
+    published to the remote, and the local ref was preserved. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_remote_tracking_ref_added_during_filter_is_not_published_or_lost`.
+    This extends observed fail-closed evidence to a remote-tracking ref
+    namespace. It does not prove safety for object mutation during rewrite,
+    replacement-object races at all timings, other custom ref namespaces not
+    covered by fixtures, concurrent ref transactions, crash consistency, or
+    real-remote behavior.
 
   - **Experimental Go CI (checked 2026-12-13)** — [Go's release
     history](https://go.dev/doc/devel/release) lists 1.27.5 as a supported
