@@ -169,4 +169,17 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("invalid-args-exit-code", func(t *testing.T) {
+		dir := t.TempDir()
+		msg := filepath.Join(dir, "msg.txt")
+		if err := os.WriteFile(msg, []byte("fix: thing\n\nwhat: x\nwhy: y\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, _ := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", msg, "--base", "HEAD", "--head", "HEAD")
+		goExit, _ := runCommitMessages(t, dir, nil, bin, "--message-file", msg, "--base", "HEAD", "--head", "HEAD")
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d", pyExit, goExit)
+		}
+	})
 }
