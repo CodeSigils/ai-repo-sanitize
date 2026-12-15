@@ -49,11 +49,13 @@ contract questions for a deliberate safety review.
 ## Migration completion gates
 
 The advisory documentation-coverage checker has an experimental Go port at
-`go/cmd/check-doc-coverage`. Its differential test compares the Python CLI on
-disposable commit ranges, errors and warning output. Both currently use their
-respective working-directory conventions: the Python script anchors Git to its
-own repository, whereas the Go command uses its current directory. The Python
-entry point previously ignored the CI-supplied arguments; it now forwards
+`go/cmd/check-doc-coverage`. A Go differential test
+(`go/check_doc_coverage_port_test.go`) compares Python and Go exit status/output
+on disposable git fixture repos for pass (code+docs changed) and warning
+(code-only changed) cases. Python accepts `--root` for the repository root
+(defaults to its own repository); the Go command uses its current working
+directory. The Python entry point previously ignored the CI-supplied arguments;
+it now forwards
 them. The claims checker also has an experimental Go port at
 `go/cmd/check-doc-claims`; a Go differential test (`go/check_doc_claims_port_test.go`)
 compares Python and Go exit status/output on disposable pass and missing-path

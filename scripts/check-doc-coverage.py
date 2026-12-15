@@ -30,11 +30,11 @@ _CODE_PATHS = (
 _DOC_SUFFIX = ".md"
 
 
-def changed_files(base: str, head: str) -> list[str]:
+def changed_files(base: str, head: str, root: Path = ROOT) -> list[str]:
     """Names of files changed between *base* and *head* (merge-base aware)."""
     result = subprocess.run(
         ["git", "diff", "--name-only", f"{base}...{head}"],
-        cwd=ROOT,
+        cwd=root,
         check=False,
         capture_output=True,
         text=True,
@@ -58,10 +58,10 @@ def doc_coverage_warnings(changed: list[str]) -> list[str]:
     ]
 
 
-def _default_base() -> str:
+def _default_base(root: Path = ROOT) -> str:
     probe = subprocess.run(
         ["git", "rev-parse", "--verify", "origin/master"],
-        cwd=ROOT,
+        cwd=root,
         check=False,
         capture_output=True,
         text=True,
@@ -69,10 +69,11 @@ def _default_base() -> str:
     return "origin/master" if probe.returncode == 0 else "HEAD^"
 
 
-def _parse_args(argv: list[str]) -> tuple[str, str]:
-    """Parse optional --base/--head; defaults derive from local git state."""
+def _parse_args(argv: list[str]) -> tuple[str, str, Path]:
+    """Parse optional --base/--head/--root; defaults derive from local git state."""
     base: str | None = None
     head: str | None = None
+    root = ROOT
     index = 0
     while index < len(argv):
         if argv[index] == "--base" and index + 1 < len(argv):
@@ -81,21 +82,24 @@ def _parse_args(argv: list[str]) -> tuple[str, str]:
         elif argv[index] == "--head" and index + 1 < len(argv):
             head = argv[index + 1]
             index += 2
+        elif argv[index] == "--root" and index + 1 < len(argv):
+            root = Path(argv[index + 1])
+            index += 2
         else:
             raise ValueError(f"unexpected argument: {argv[index]}")
-    return base or _default_base(), head or "HEAD"
+    return base or _default_base(root), head or "HEAD", root
 
 
 def main(argv: list[str] | None = None) -> int:
     """Warn-only doc coverage check; always exits 0 once it has run."""
     args = list(argv) if argv is not None else sys.argv[1:]
     try:
-        base, head = _parse_args(args)
+        base, head, root = _parse_args(args)
     except ValueError as exc:
         print(f"check-doc-coverage: usage error: {exc}", file=sys.stderr)
         return 1
     try:
-        changed = changed_files(base, head)
+        changed = changed_files(base, head, root=root)
     except RuntimeError as exc:
         print(f"check-doc-coverage: {exc}", file=sys.stderr)
         return 1

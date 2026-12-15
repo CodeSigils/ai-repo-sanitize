@@ -30,6 +30,10 @@ class DocCoverageWarningsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("unexpected argument: --unknown", result.stderr)
 
+    def test_parse_args_accepts_root(self) -> None:
+        base, head, root = module._parse_args(["--root", "/tmp/x", "--base", "a", "--head", "b"])
+        self.assertEqual((base, head, str(root)), ("a", "b", "/tmp/x"))
+
     def test_no_changes_warns_nothing(self) -> None:
         self.assertEqual(module.doc_coverage_warnings([]), [])
 
