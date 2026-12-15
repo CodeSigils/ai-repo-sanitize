@@ -1,9 +1,11 @@
 package sanitize
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -122,6 +124,167 @@ func TestCheckPreviewPortMatchesPython(t *testing.T) {
 			if !strings.Contains(goOut, want) {
 				t.Fatalf("go output missing %q:\\n%s", want, goOut)
 			}
+		}
+	})
+}
+
+func parseJSONOutput(t *testing.T, name, out string) map[string]any {
+	t.Helper()
+	var v map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &v); err != nil {
+		t.Fatalf("%s: invalid json: %v\n%s", name, err, out)
+	}
+	return v
+}
+
+func TestCheckPreviewJSONPortMatchesPython(t *testing.T) {
+	python := "python3"
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	goDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyEnv := []string{"PYTHONPATH=" + filepath.Join(goDir, "..", "src")}
+	bin := filepath.Join(t.TempDir(), "ai-repo-sanitize")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/ai-repo-sanitize")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go port: %v\n%s", err, out)
+	}
+
+	makeClean := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		repo := filepath.Join(root, "repo")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", repo},
+			{"git", "-C", repo, "config", "user.name", "Tester"},
+			{"git", "-C", repo, "config", "user.email", "t@example.com"},
+			{"git", "-C", repo, "commit", "--allow-empty", "-m", "feat: clean commit"},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+		return repo
+	}
+
+	makeAttributed := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		repo := filepath.Join(root, "repo")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", repo},
+			{"git", "-C", repo, "config", "user.name", "Tester"},
+			{"git", "-C", repo, "config", "user.email", "t@example.com"},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+		msg := "feat: thing\n\nCo-authored-by: Claude <noreply@anthropic.com>\n"
+		cmd := exec.Command("git", "-C", repo, "commit", "--allow-empty", "-m", msg)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("commit: %v\n%s", err, out)
+		}
+		return repo
+	}
+
+	t.Run("clean-check-json-pass", func(t *testing.T) {
+		repo := makeClean(t)
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "check", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		want := map[string]any{"command": "check", "offending_commits": []any{}, "scanned_commit_count": float64(1), "schema_version": float64(1), "scope": "all_refs"}
+		if !reflect.DeepEqual(pyJSON, want) {
+			t.Fatalf("unexpected json: %#v", pyJSON)
+		}
+	})
+
+	t.Run("clean-preview-json-pass", func(t *testing.T) {
+		repo := makeClean(t)
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "preview", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		want := map[string]any{"command": "preview", "matching_commits": []any{}, "schema_version": float64(1), "scope": "all_refs"}
+		if !reflect.DeepEqual(pyJSON, want) {
+			t.Fatalf("unexpected json: %#v", pyJSON)
+		}
+	})
+
+	t.Run("attributed-check-json-reports", func(t *testing.T) {
+		repo := makeAttributed(t)
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "check", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		if pyJSON["command"] != "check" || pyJSON["schema_version"] != float64(1) || pyJSON["scope"] != "all_refs" || pyJSON["scanned_commit_count"] != float64(1) {
+			t.Fatalf("unexpected envelope: %#v", pyJSON)
+		}
+		commits, ok := pyJSON["offending_commits"].([]any)
+		if !ok || len(commits) != 1 {
+			t.Fatalf("unexpected offending_commits: %#v", pyJSON["offending_commits"])
+		}
+		entry, ok := commits[0].(map[string]any)
+		if !ok || entry["subject"] != "feat: thing" {
+			t.Fatalf("unexpected commit entry: %#v", commits[0])
+		}
+		sha, _ := entry["sha"].(string)
+		if len(sha) != 40 {
+			t.Fatalf("unexpected sha: %q", sha)
+		}
+	})
+
+	t.Run("attributed-preview-json-reports", func(t *testing.T) {
+		repo := makeAttributed(t)
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "preview", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		if pyJSON["command"] != "preview" || pyJSON["schema_version"] != float64(1) || pyJSON["scope"] != "all_refs" {
+			t.Fatalf("unexpected envelope: %#v", pyJSON)
+		}
+		commits, ok := pyJSON["matching_commits"].([]any)
+		if !ok || len(commits) != 1 {
+			t.Fatalf("unexpected matching_commits: %#v", pyJSON["matching_commits"])
+		}
+		entry, ok := commits[0].(map[string]any)
+		if !ok || entry["subject"] != "feat: thing" {
+			t.Fatalf("unexpected commit entry: %#v", commits[0])
+		}
+		sha, _ := entry["sha"].(string)
+		if len(sha) != 40 {
+			t.Fatalf("unexpected sha: %q", sha)
 		}
 	})
 }
