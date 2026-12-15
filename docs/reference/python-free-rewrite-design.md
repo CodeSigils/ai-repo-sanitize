@@ -155,3 +155,19 @@ implementation.
 | Signature/header/encoding behavior. | Section 3/Decisions list these. | Must be a blocking spec before coding. "Reject unsupported..." needs an enumerated supported set (commit/tag/tree/blob forms, encoding header values, mergetag/extra headers, gpgsig variants) and tests proving no silent signature invalidation/misrepresentation. |
 | Python-free endpoint definition. | Runtime boundary decision listed. | "Python-free" is not defined (no Python in owned code? no Python runtime required for rewrite path? no Python in test/build toolchain?). This affects acceptance tests and CI gates. |
 | Evidence/gate sequencing. | Section "Evidence required before cutover" lists categories. | Missing minimum executable gate for "design reviewed": fixture matrix tied to each invariant above, explicit pass/fail criteria, and a rule that no implementation replaces filter-repo path until differential parity + failure-injection matrix is green on supported platforms. |
+
+## Decision checklist (blocking; no implementation before resolved)
+
+Each item needs an explicit decision recorded in this doc (or a linked ADR) before
+any Python-free rewrite code is treated as a candidate replacement.
+
+- [ ] **Snapshot boundary:** define how pre/post scans capture an exact commit-ID snapshot, how verified tip membership is required, and fail-closed behavior for ref/namespace delta after capture.
+- [ ] **Replacement discipline:** forbid replacement-object lookup in every staging/scan/verify command; specify refusal when replacement refs/objects appear during rewrite window.
+- [ ] **Ref namespace policy:** enumerate in-scope ref namespaces (branches, tags, notes, remotes, custom, replace) and the rule for unexpected new/moved/deleted refs (refuse vs include-by-policy, never silent overwrite/publish).
+- [ ] **Publish binding:** specify remote/ref/expected-old-value source, equality checks (backup source tip, local tip, rewritten tip, remote lease), and forbid non-bound "push current branch" behavior.
+- [ ] **Unsupported-repo matrix:** enumerate supported/unsupported shapes (shallow, partial/promisor, worktree, alternates, bare, unborn/detached HEAD, missing/malformed objects, SHA-256) with command-level checks and "refused unsupported" vs "clean" exit/report semantics.
+- [ ] **Crash/interrupt state machine:** define durable phases/markers, interruption postconditions, and recovery/discard commands for staging, object transfer, ref transaction, verification, push, and optional nudge.
+- [ ] **Signature/header/encoding spec:** enumerate supported commit/tag/header/encoding forms; decide refuse vs preserve-vs strip for signatures and unknown headers; require tests proving no silent invalidation/misrepresentation.
+- [ ] **Python-free endpoint:** define what "Python-free" means (owned rewrite runtime only, or all runtime/build/test deps) and the acceptance/CI proof.
+- [ ] **Differential oracle:** define required parity cases vs intentional differences against current supported Python+filter-repo path, including failure-injection matrix and supported platforms.
+- [ ] **Cutover gate:** state "no implementation replaces filter-repo path until checklist resolved and fixture matrix green on supported platforms"; keep Go/Python wrappers experimental until then.
