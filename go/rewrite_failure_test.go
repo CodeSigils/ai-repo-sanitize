@@ -273,3 +273,51 @@ func TestVerifyBranchTreesRejectsDeletedBranch(t *testing.T) {
 		t.Fatalf("expected missing branch failure: %v", err)
 	}
 }
+
+func TestRewriteRejectsMissingTargetBranchBeforeBackup(t *testing.T) {
+	root, work, remote := leaseFixture(t)
+	before := runGit(t, work, "rev-parse", "HEAD")
+	backup := filepath.Join(root, "backup.git")
+	report, err := Rewrite(Plan{Work: work, Branch: "nope", Remote: remote, Backup: backup, Push: true})
+	if err == nil || !strings.Contains(err.Error(), "target branch \"nope\" does not exist") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatalf("backup should not be created: %v", err)
+	}
+	if got := runGit(t, work, "rev-parse", "HEAD"); got != before {
+		t.Fatal("local history changed")
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+		t.Fatal("remote history changed")
+	}
+}
+
+func TestRewriteRejectsDetachedHeadBeforeBackup(t *testing.T) {
+	root, work, remote := leaseFixture(t)
+	before := runGit(t, work, "rev-parse", "HEAD")
+	runGit(t, work, "checkout", "--detach")
+	backup := filepath.Join(root, "backup.git")
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+	if err == nil || !strings.Contains(err.Error(), "detached HEAD") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatalf("backup should not be created: %v", err)
+	}
+	if got := runGit(t, work, "rev-parse", "HEAD"); got != before {
+		t.Fatal("local history changed")
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+		t.Fatal("remote history changed")
+	}
+}
+
+func TestRewriteRejectsUnbornHead(t *testing.T) {
+	work := t.TempDir()
+	runGit(t, work, "init", "-q", "--initial-branch=master")
+	report, err := Rewrite(Plan{Work: work, Branch: "master"})
+	if err == nil || !strings.Contains(err.Error(), "unborn HEAD") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}

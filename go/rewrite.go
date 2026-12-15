@@ -76,6 +76,20 @@ func Rewrite(p Plan) (Report, error) {
 			return r, fmt.Errorf("--nudge-cache requires the gh CLI")
 		}
 	}
+	if _, err := git(work, "symbolic-ref", "-q", "HEAD"); err != nil {
+		return r, fmt.Errorf("cannot rewrite with detached HEAD; check out the target branch first")
+	}
+	if _, err := git(work, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+		return r, fmt.Errorf("cannot rewrite a repository with unborn HEAD; create an initial commit first")
+	}
+	beforeTree, err := tree(work, p.Branch)
+	if err != nil || beforeTree == "" {
+		if _, refErr := git(work, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "refs/heads/"+p.Branch+"^{commit}"); refErr != nil {
+			return r, fmt.Errorf("target branch %q does not exist in %s; rewrite requires an existing local branch", p.Branch, work)
+		}
+		return r, fmt.Errorf("target branch %q cannot be resolved to a tree in %s", p.Branch, work)
+	}
+	r.Before = beforeTree
 	if p.Backup != "" {
 		if p.Remote == "" {
 			return r, fmt.Errorf("--backup-dir requires --remote-url")
@@ -125,11 +139,6 @@ func Rewrite(p Plan) (Report, error) {
 			}
 		}
 	}
-	before, err := tree(work, p.Branch)
-	if err != nil || before == "" {
-		return r, fmt.Errorf("branch %q does not exist in %s", p.Branch, work)
-	}
-	r.Before = before
 	r.Preview, err = Preview(work)
 	if err != nil {
 		return r, err
