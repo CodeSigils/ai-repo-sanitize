@@ -132,4 +132,18 @@ func TestCheckDocCoveragePortMatchesPython(t *testing.T) {
 			t.Fatalf("go summary missing:\n%s", goOut)
 		}
 	})
+
+	t.Run("invalid-arg-exit-code", func(t *testing.T) {
+		root := t.TempDir()
+		pyExit, pyOut := runDocCoverage(t, "python", root, python, script, "--bogus")
+		goExit, goOut := runDocCoverage(t, "go", root, bin, "--bogus")
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		for _, want := range []string{"usage error"} {
+			if !strings.Contains(pyOut, want) || !strings.Contains(goOut, want) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", want, pyOut, goOut)
+			}
+		}
+	})
 }

@@ -78,4 +78,18 @@ func TestCheckDocClaimsPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("invalid-arg-exit-code", func(t *testing.T) {
+		root := t.TempDir()
+		pyExit, pyOut := runDocClaimsPort(t, "python", python, script, "--root", root, "--bogus")
+		goExit, goOut := runDocClaimsPort(t, "go", "go", "run", "./cmd/check-doc-claims", "--root", root, "--bogus")
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		for _, want := range []string{"usage error"} {
+			if !strings.Contains(pyOut, want) || !strings.Contains(goOut, want) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", want, pyOut, goOut)
+			}
+		}
+	})
 }

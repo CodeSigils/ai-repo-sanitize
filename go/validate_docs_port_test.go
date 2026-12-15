@@ -235,4 +235,18 @@ func TestValidateDocsPortMatchesPython(t *testing.T) {
 			t.Fatalf("missing workflow-map entry finding\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("invalid-arg-exit-code", func(t *testing.T) {
+		root := t.TempDir()
+		pyExit, pyOut := runValidateDocs(t, root, python, script, "--bogus")
+		goExit, goOut := runValidateDocs(t, root, bin, "--bogus")
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		for _, want := range []string{"usage error"} {
+			if !strings.Contains(pyOut, want) || !strings.Contains(goOut, want) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", want, pyOut, goOut)
+			}
+		}
+	})
 }

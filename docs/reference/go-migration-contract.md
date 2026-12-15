@@ -57,15 +57,15 @@ contract questions for a deliberate safety review.
 The advisory documentation-coverage checker has an experimental Go port at
 `go/cmd/check-doc-coverage`. A Go differential test
 (`go/check_doc_coverage_port_test.go`) compares Python and Go exit status/output
-on disposable git fixture repos for pass (code+docs changed) and warning
-(code-only changed) cases. Python accepts `--root` for the repository root
+on disposable git fixture repos for pass (code+docs changed), warning
+(code-only changed), and invalid-argument cases. Python accepts `--root` for the repository root
 (defaults to its own repository); the Go command uses its current working
 directory. The Python entry point previously ignored the CI-supplied arguments;
 it now forwards
 them. The claims checker also has an experimental Go port at
 `go/cmd/check-doc-claims`; a Go differential test (`go/check_doc_claims_port_test.go`)
-compares Python and Go exit status/output on disposable pass and missing-path
-fixture roots. Its Python entry point previously ignored `--root`; it now forwards
+compares Python and Go exit status/output on disposable pass, missing-path, and
+invalid-argument fixture cases. Its Python entry point previously ignored `--root`; it now forwards
 the argument. The Go command defaults to its working directory, whereas the
 Python script defaults to its own repository. CI exercises their differential
 tests. The commit-message checker also has an experimental Go port at
@@ -105,7 +105,7 @@ validator: 17 findings tests exercise Go, while the usage-error test still
 exercises Python. Direct heading-slug comparisons cover selected Unicode,
 inline links and adjacent emphasis; they exposed and now guard a Go mismatch
 for multiple emphasized spans. More Markdown edge cases (duplicate/fenced
-headings, usage/default-root/error parity) need
+headings, usage/default-root/error parity beyond invalid-argument exit/message) need
 broader parity testing. All seven maintainer commands now have experimental
 Go counterparts; none replaces its Python workflow or hook, and all need
 broader validation before cutover.
