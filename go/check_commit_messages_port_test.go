@@ -1,0 +1,130 @@
+package sanitize
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCommitMessages(t *testing.T, dir string, env []string, args ...string) (int, string) {
+	t.Helper()
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return 0, string(out)
+	}
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return exitErr.ExitCode(), string(out)
+}
+
+func initCommitRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	run("git", "init", "--initial-branch", "master")
+	run("git", "config", "user.name", "Tester")
+	run("git", "config", "user.email", "t@example.com")
+	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("git", "add", ".")
+	run("git", "commit", "-m", "chore: base", "-m", "what: base", "-m", "why: base")
+	return root
+}
+
+func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
+	python := "python3"
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("python3 not available")
+	}
+	script, err := filepath.Abs(filepath.Join("..", "scripts", "check-commit-messages.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(script); err != nil {
+		t.Fatalf("python script missing: %v", err)
+	}
+	goDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyEnv := []string{"PYTHONPATH=" + filepath.Join(goDir, "..", "src")}
+	bin := filepath.Join(t.TempDir(), "check-commit-messages")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/check-commit-messages")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go port: %v\n%s", err, out)
+	}
+
+	t.Run("message-file-pass", func(t *testing.T) {
+		dir := t.TempDir()
+		msg := filepath.Join(dir, "msg.txt")
+		if err := os.WriteFile(msg, []byte("fix: thing\n\nwhat: fix it\nwhy: needed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", msg)
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", msg)
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 1 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
+
+	t.Run("message-file-missing-body-fails", func(t *testing.T) {
+		dir := t.TempDir()
+		msg := filepath.Join(dir, "msg.txt")
+		if err := os.WriteFile(msg, []byte("fix: thing\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", msg)
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", msg)
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		for _, needle := range []string{"requires a non-empty what: paragraph", "requires a non-empty why: paragraph"} {
+			if !strings.Contains(pyOut, needle) || !strings.Contains(goOut, needle) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", needle, pyOut, goOut)
+			}
+		}
+	})
+
+	t.Run("range-mode-fails-on-attribution", func(t *testing.T) {
+		root := initCommitRepo(t)
+		if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("base\nmore\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("git", "-C", root, "add", ".")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		cmd = exec.Command("git", "-C", root, "commit", "-m", "fix: change", "-m", "what: changed", "-m", "why: needed", "-m", "Co-authored-by: Claude <noreply@anthropic.com>")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		pyExit, pyOut := runCommitMessages(t, root, pyEnv, python, script, "--base", "HEAD^", "--head", "HEAD")
+		goExit, goOut := runCommitMessages(t, root, nil, bin, "--base", "HEAD^", "--head", "HEAD")
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if !strings.Contains(pyOut, "contains an AI-attribution trailer") || !strings.Contains(goOut, "contains an AI-attribution trailer") {
+			t.Fatalf("missing attribution finding\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
+}
