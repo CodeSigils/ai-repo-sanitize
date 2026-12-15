@@ -303,6 +303,17 @@ contract changes.
     races at all timings, concurrent ref transactions, crash consistency, or
     real-remote behavior.
 
+  - **Clean baseline gate (2026-12-15, local, master tip at run time)** —
+    Canonical/local evidence pass on clean `master` (62 commits ahead of
+    `origin/master`, no uncommitted changes): Python `uv run ty check` PASS,
+    `uv run ruff check .` PASS, `uv run pytest -q` PASS (143 passed, 33
+    subtests), `uv run python scripts/validate-docs.py` PASS,
+    `uv run python scripts/check-doc-claims.py` PASS; Go `gofmt -l go` clean (0
+    files), `go -C go vet ./...` PASS, `go -C go test -race ./...` PASS (all
+    packages `ok`). This is baseline evidence only; it does not close
+    handoff-13 #2/#4 gaps (real-remote/concurrency/crash/mid-push timing,
+    Python-free runtime/cutover).
+
   - **Experimental Go CI (checked 2026-12-13)** — [Go's release
     history](https://go.dev/doc/devel/release) lists 1.27.5 as a supported
     security release. [setup-go's documentation](https://github.com/actions/setup-go/blob/d8cbb8045d7f43706b9177cceb36c1f91a6644d5/README.md)
