@@ -10,5 +10,7 @@
   {"name":"crlf", "input":"subject\r\n\r\nCo-authored-by: Cursor\r\n", "match":true, "clean":"subject\r\n"},
   {"name":"trailing blanks", "input":"subject\n\nCo-authored-by: Devin\n\n\n", "match":true, "clean":"subject\n"},
   {"name":"all removed", "input":"Assisted with tool\n", "match":true, "clean":""},
-  {"name":"invalid bytes", "input_hex":"fffe0a436f2d617574686f7265642d62793a20636f6465780a", "match":true, "clean_hex":"fffe0a"}
+  {"name":"invalid bytes", "input_hex":"fffe0a436f2d617574686f7265642d62793a20636f6465780a", "match":true, "clean_hex":"fffe0a"},
+  {"name":"sisyphus incident coauthor trailer","input":"docs: note\n\nCo-authored-by: Sisyphus <clio-agent@sisyphuslabs.ai>\n","match":true,"clean":"docs: note\n"},
+  {"name":"sisyphus-dev-ai account name variant","input":"docs: note\n\nCo-authored-by: sisyphus-dev-ai <sisyphus-dev-ai@users.noreply.github.com>\n","match":true,"clean":"docs: note\n"}
 ]
