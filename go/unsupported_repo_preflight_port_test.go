@@ -818,4 +818,82 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("non-git-path-check-refused", func(t *testing.T) {
+		root := t.TempDir()
+		notRepo := filepath.Join(root, "not-a-repo")
+		if err := os.MkdirAll(notRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", notRepo)
+		goExit, goOut := runCLI(t, root, nil, bin, "check", "--path", notRepo)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "not a git repository"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
+	t.Run("non-git-path-preview-refused", func(t *testing.T) {
+		root := t.TempDir()
+		notRepo := filepath.Join(root, "not-a-repo")
+		if err := os.MkdirAll(notRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", notRepo)
+		goExit, goOut := runCLI(t, root, nil, bin, "preview", "--path", notRepo)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "not a git repository"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
+	t.Run("non-git-path-rewrite-refused", func(t *testing.T) {
+		root := t.TempDir()
+		notRepo := filepath.Join(root, "not-a-repo")
+		if err := os.MkdirAll(notRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", notRepo, "--branch", "master")
+		goExit, goOut := runCLI(t, root, nil, bin, "rewrite", "--path", notRepo, "--branch", "master")
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "not a git repository"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
 }
