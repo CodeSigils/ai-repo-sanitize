@@ -211,4 +211,36 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("env-object-alternates-check-refused", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "repo")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", repo},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+
+		env := []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES=/tmp/objects"}
+		pyExit, pyOut := runCLI(t, root, append(pyEnv, env...), python, "-m", "ai_repo_sanitize.cli", "check", "--path", repo)
+		goExit, goOut := runCLI(t, root, env, bin, "check", "--path", repo)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "repository with object alternates is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
 }
