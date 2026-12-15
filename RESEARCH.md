@@ -280,20 +280,25 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
-  - **Benign ref added during filter-repo (2026-12-15, disposable local
-    fixture)** — The wrapper created `refs/heads/benign-injected` pointing to a
-    clean commit (no attribution) during filter-repo. Before this change the
-    rewrite could publish while leaving the benign injected ref local (gap:
-    attribution-only post-scan). Python and Go rewrite now capture pre/post ref
-    fingerprints (name -> OID+symref) around filter-repo and fail closed on
-    unexpected ref deltas (added, deleted, or changed outside the enumerated
-    rewrite-ref set; replacement refs). The fixture fails closed with
-    `unexpected ref changes detected during rewrite: added ...`, remote master
-    unchanged, injected ref not published, local injected ref preserved.
-    Evidence (Python):
+  - **Benign ref added/deleted during rewrite window (2026-12-15, disposable local
+    fixtures)** — Added case: wrapper created `refs/heads/benign-injected`
+    pointing to a clean commit (no attribution) during filter-repo. Before this
+    change the rewrite could publish while leaving the benign injected ref local
+    (gap: attribution-only post-scan). Python and Go rewrite now capture
+    pre/post ref fingerprints (name -> OID+symref) around filter-repo and fail
+    closed on unexpected ref deltas (added, deleted, or changed outside the
+    enumerated rewrite-ref set; replacement refs). The added-ref fixture fails
+    closed with `unexpected ref changes detected during rewrite: added ...`,
+    remote master unchanged, injected ref not published, local injected ref
+    preserved. Deleted case: wrapper ran real filter-repo, then deleted existing
+    `refs/heads/keep-me` (present in pre-rewrite fingerprint) before control
+    returned; rewrite fails closed with `unexpected ref changes detected during
+    rewrite: deleted ...`, remote master unchanged. Evidence (Python):
     `tests/test_integration.py::EndToEndRewriteTest::test_benign_ref_added_during_filter_is_refused`,
+    `tests/test_integration.py::EndToEndRewriteTest::test_benign_ref_deleted_during_filter_is_refused`,
     `src/ai_repo_sanitize/rewrite.py`. Evidence (Go parity, 2026-12-15):
     `go/rewrite_failure_test.go::TestRewriteRejectsBenignRefAddedDuringFilter`,
+    `go/rewrite_failure_test.go::TestRewriteRejectsBenignRefDeletedDuringFilter`,
     `go/rewrite.go`. Does not prove safety for OID changes to existing allowed
     refs during rewrite (permitted by design), concurrent ref transactions,
     post-fingerprint/pre-publish races, full namespace freeze, or real-remote
