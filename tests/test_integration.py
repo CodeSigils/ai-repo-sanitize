@@ -127,6 +127,15 @@ class EndToEndRewriteTest(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(tree, report.after_tree)
 
+    def test_rewrite_without_backup_does_not_emit_phase_marker(self) -> None:
+        plan = RewritePlan(work_dir=self.work, branch="master")
+        report = pipeline.run_rewrite(plan)
+
+        self.assertFalse(report.pushed)
+        self.assertEqual(report.before_tree, report.after_tree)
+        self.assertEqual(report.residual, [])
+        self.assertEqual([], [p.name for p in self.root.rglob("*.rewrite-state.json")])
+
     def test_nudge_rejects_non_github_remote_before_backup(self) -> None:
         backup = self.root / "nudge-invalid.git"
         before = subprocess.run(
