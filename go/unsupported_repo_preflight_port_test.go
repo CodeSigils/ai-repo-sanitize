@@ -339,4 +339,41 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("shallow-rewrite-refused", func(t *testing.T) {
+		root := t.TempDir()
+		src := filepath.Join(root, "src")
+		clone := filepath.Join(root, "shallow")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", src},
+			{"git", "-C", src, "config", "user.name", "T"},
+			{"git", "-C", src, "config", "user.email", "t@example.com"},
+			{"git", "-C", src, "commit", "--allow-empty", "-m", "first"},
+			{"git", "-C", src, "commit", "--allow-empty", "-m", "second"},
+			{"git", "clone", "--depth=1", "file://" + src, clone},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", clone, "--branch", "master")
+		goExit, goOut := runCLI(t, root, nil, bin, "rewrite", "--path", clone, "--branch", "master")
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "cannot rewrite a shallow repository"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
 }
