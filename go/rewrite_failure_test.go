@@ -331,3 +331,22 @@ func TestRewriteRejectsBareRepository(t *testing.T) {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
 }
+
+func TestRewriteRejectsLinkedWorktree(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "repo")
+	runGit(t, root, "init", "--initial-branch=master", work)
+	runGit(t, work, "config", "user.name", "Tester")
+	runGit(t, work, "config", "user.email", "t@example.com")
+	if err := os.WriteFile(filepath.Join(work, "f.txt"), []byte("ok\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, work, "add", "f.txt")
+	runGit(t, work, "commit", "-m", "chore: normal")
+	linked := filepath.Join(root, "wt")
+	runGit(t, work, "worktree", "add", "-b", "wtbranch", linked)
+	report, err := Rewrite(Plan{Work: linked, Branch: "wtbranch"})
+	if err == nil || !strings.Contains(err.Error(), "linked worktree is not supported") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}

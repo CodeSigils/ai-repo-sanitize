@@ -984,6 +984,22 @@ class RewritePreflightTest(unittest.TestCase):
                 pipeline.run_rewrite(RewritePlan(work_dir=bare, branch="master"))
             self.assertIn("bare repository is not supported", str(ctx.exception))
 
+    def test_linked_worktree_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "repo"
+            work.mkdir()
+            _git(work, "init", "--initial-branch", "master")
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            (work / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(work, "add", "f.txt")
+            _git(work, "commit", "-m", "chore: normal")
+            linked = Path(td) / "wt"
+            _git(work, "worktree", "add", "-b", "wtbranch", str(linked))
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(RewritePlan(work_dir=linked, branch="wtbranch"))
+            self.assertIn("linked worktree is not supported", str(ctx.exception))
+
     def test_dirty_worktree_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             work = Path(td) / "repo"

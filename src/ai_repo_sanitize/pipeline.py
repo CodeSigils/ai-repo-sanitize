@@ -59,6 +59,18 @@ class RewriteReport:
     contributors: ContributorsSnapshot | None = None
 
 
+def _is_linked_worktree(work: Path) -> bool:
+    git_dir = git_utils.git(work, "rev-parse", "--git-dir", check=False)
+    common_dir = git_utils.git(work, "rev-parse", "--git-common-dir", check=False)
+    if git_dir.returncode != 0 or common_dir.returncode != 0:
+        return False
+    git_dir_text = git_dir.stdout.strip()
+    common_dir_text = common_dir.stdout.strip()
+    if not git_dir_text or not common_dir_text:
+        return False
+    return (work / git_dir_text).resolve() != (work / common_dir_text).resolve()
+
+
 def _require_git_repo(work: Path) -> None:
     result = git_utils.git(work, "rev-parse", "--is-inside-work-tree", check=False)
     if result.returncode != 0 or result.stdout.strip() != "true":
@@ -66,6 +78,8 @@ def _require_git_repo(work: Path) -> None:
         if bare.returncode == 0 and bare.stdout.strip() == "true":
             raise PipelineError(f"bare repository is not supported: {work}")
         raise PipelineError(f"not a git repository: {work}")
+    if _is_linked_worktree(work):
+        raise PipelineError(f"linked worktree is not supported: {work}")
 
 
 def split_remote(url: str) -> tuple[str, str] | None:

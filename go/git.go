@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -28,6 +29,35 @@ func git(dir string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
+func isLinkedWorktree(dir string) (bool, error) {
+	gitDirOut, err := git(dir, "rev-parse", "--git-dir")
+	if err != nil {
+		return false, nil
+	}
+	commonOut, err := git(dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		info, statErr := os.Stat(filepath.Join(dir, ".git"))
+		if statErr != nil {
+			return false, nil
+		}
+		return !info.IsDir(), nil
+	}
+	gitDir := strings.TrimSpace(string(gitDirOut))
+	commonDir := strings.TrimSpace(string(commonOut))
+	if gitDir == "" || commonDir == "" {
+		return false, nil
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(dir, commonDir)
+	}
+	gitDir = filepath.Clean(gitDir)
+	commonDir = filepath.Clean(commonDir)
+	return gitDir != commonDir, nil
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
@@ -36,6 +66,13 @@ func requireRepo(dir string) error {
 			return fmt.Errorf("bare repository is not supported: %s", dir)
 		}
 		return fmt.Errorf("not a git repository: %s", dir)
+	}
+	linked, err := isLinkedWorktree(dir)
+	if err != nil {
+		return err
+	}
+	if linked {
+		return fmt.Errorf("linked worktree is not supported: %s", dir)
 	}
 	return nil
 }
