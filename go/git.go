@@ -58,6 +58,34 @@ func isLinkedWorktree(dir string) (bool, error) {
 	return gitDir != commonDir, nil
 }
 
+func hasObjectAlternates(dir string) (bool, error) {
+	out, err := git(dir, "rev-parse", "--git-path", "objects/info/alternates")
+	if err != nil {
+		return false, nil
+	}
+	rel := strings.TrimSpace(string(out))
+	if rel == "" {
+		return false, nil
+	}
+	path := rel
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return true, nil
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		if strings.TrimSpace(line) != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
@@ -73,6 +101,13 @@ func requireRepo(dir string) error {
 	}
 	if linked {
 		return fmt.Errorf("linked worktree is not supported: %s", dir)
+	}
+	alternates, err := hasObjectAlternates(dir)
+	if err != nil {
+		return err
+	}
+	if alternates {
+		return fmt.Errorf("repository with object alternates is not supported: %s", dir)
 	}
 	return nil
 }

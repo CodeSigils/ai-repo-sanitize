@@ -1000,6 +1000,28 @@ class RewritePreflightTest(unittest.TestCase):
                 pipeline.run_rewrite(RewritePlan(work_dir=linked, branch="wtbranch"))
             self.assertIn("linked worktree is not supported", str(ctx.exception))
 
+    def test_alternates_repository_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            _git(src, "init", "--initial-branch", "master")
+            _git(src, "config", "user.name", "Tester")
+            _git(src, "config", "user.email", "t@example.com")
+            (src / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(src, "add", "f.txt")
+            _git(src, "commit", "-m", "chore: normal")
+            other = Path(td) / "other"
+            _git(Path(td), "init", str(other))
+            alt = other / ".git" / "objects" / "info" / "alternates"
+            alt.parent.mkdir(parents=True, exist_ok=True)
+            alt.write_text(
+                str((src / ".git" / "objects").resolve()) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(RewritePlan(work_dir=other, branch="master"))
+            self.assertIn("object alternates is not supported", str(ctx.exception))
+
     def test_dirty_worktree_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             work = Path(td) / "repo"

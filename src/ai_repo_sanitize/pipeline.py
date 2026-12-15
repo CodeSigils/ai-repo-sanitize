@@ -71,6 +71,26 @@ def _is_linked_worktree(work: Path) -> bool:
     return (work / git_dir_text).resolve() != (work / common_dir_text).resolve()
 
 
+def _has_object_alternates(work: Path) -> bool:
+    """Return True when repository configures Git object alternates."""
+    raw = git_utils.git(
+        work, "rev-parse", "--git-path", "objects/info/alternates", check=False
+    )
+    if raw.returncode != 0:
+        return False
+    rel = raw.stdout.strip()
+    if not rel:
+        return False
+    path = Path(rel)
+    if not path.is_absolute():
+        path = (work / path).resolve()
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return path.exists()
+    return any(line.strip() for line in content.splitlines())
+
+
 def _require_git_repo(work: Path) -> None:
     result = git_utils.git(work, "rev-parse", "--is-inside-work-tree", check=False)
     if result.returncode != 0 or result.stdout.strip() != "true":
@@ -80,6 +100,10 @@ def _require_git_repo(work: Path) -> None:
         raise PipelineError(f"not a git repository: {work}")
     if _is_linked_worktree(work):
         raise PipelineError(f"linked worktree is not supported: {work}")
+    if _has_object_alternates(work):
+        raise PipelineError(
+            f"repository with object alternates is not supported: {work}"
+        )
 
 
 def split_remote(url: str) -> tuple[str, str] | None:

@@ -350,3 +350,30 @@ func TestRewriteRejectsLinkedWorktree(t *testing.T) {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
 }
+
+func TestRewriteRejectsObjectAlternates(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	runGit(t, root, "init", "--initial-branch=master", src)
+	runGit(t, src, "config", "user.name", "Tester")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("ok\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, src, "add", "f.txt")
+	runGit(t, src, "commit", "-m", "chore: normal")
+	other := filepath.Join(root, "other")
+	runGit(t, root, "init", other)
+	altDir := filepath.Join(other, ".git", "objects", "info")
+	if err := os.MkdirAll(altDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	altPath := filepath.Join(altDir, "alternates")
+	if err := os.WriteFile(altPath, []byte(filepath.Join(src, ".git", "objects")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Rewrite(Plan{Work: other, Branch: "master"})
+	if err == nil || !strings.Contains(err.Error(), "object alternates is not supported") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}
