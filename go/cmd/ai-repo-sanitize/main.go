@@ -44,6 +44,11 @@ func runWithOutput(args []string, writer io.Writer) (result int) {
 		fmt.Fprintln(out, "ai-repo-sanitize 0.1.0")
 		return 0
 	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(out, "usage: ai-repo-sanitize [--version] [--help] {check|preview|rewrite} [options]")
+		fmt.Fprintln(out, "commands: check, preview, rewrite")
+		return 0
+	}
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: ai-repo-sanitize {check|preview|rewrite} [options]")
 		return 2
