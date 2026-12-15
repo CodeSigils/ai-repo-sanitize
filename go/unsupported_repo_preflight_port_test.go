@@ -503,4 +503,48 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("object-alternates-rewrite-refused", func(t *testing.T) {
+		root := t.TempDir()
+		src := filepath.Join(root, "src")
+		repo := filepath.Join(root, "repo")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", src},
+			{"git", "-C", src, "config", "user.name", "Tester"},
+			{"git", "-C", src, "config", "user.email", "t@example.com"},
+			{"git", "-C", src, "commit", "--allow-empty", "-m", "init"},
+			{"git", "init", "--initial-branch", "master", repo},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+		alt := filepath.Join(src, ".git", "objects")
+		info := filepath.Join(repo, ".git", "objects", "info")
+		if err := os.MkdirAll(info, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(alt+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", repo, "--branch", "master")
+		goExit, goOut := runCLI(t, root, nil, bin, "rewrite", "--path", repo, "--branch", "master")
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "repository with object alternates is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
 }
