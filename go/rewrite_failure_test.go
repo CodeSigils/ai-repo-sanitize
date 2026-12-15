@@ -579,4 +579,21 @@ func TestRewritePushFailureRecordsPublishStartedMarker(t *testing.T) {
 	if state["before_tree"] != state["after_tree"] {
 		t.Fatalf("expected before_tree == after_tree: %v != %v", state["before_tree"], state["after_tree"])
 	}
+	if state["version"] != float64(1) {
+		t.Fatalf("version=%v", state["version"])
+	}
+	if state["branch"] != "master" {
+		t.Fatalf("branch=%v", state["branch"])
+	}
+	if state["remote_url"] != remote {
+		t.Fatalf("remote_url=%v want %s", state["remote_url"], remote)
+	}
+	if state["work_dir"] != work {
+		t.Fatalf("work_dir=%v want %s", state["work_dir"], work)
+	}
+	if state["backup_dir"] != backup {
+		if abs, _ := filepath.Abs(backup); state["backup_dir"] != abs {
+			t.Fatalf("backup_dir=%v", state["backup_dir"])
+		}
+	}
 }
