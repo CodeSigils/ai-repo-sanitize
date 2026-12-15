@@ -251,30 +251,41 @@ Why blocked now (current coupling in `go/rewrite.go` / nudge path):
 Minimal seam options (smallest first):
 
 1. **Fake-`gh` + local clonable github.com-shaped source (no production seam, preferred probe).**
-   Provide a test `gh` executable on PATH that answers `api .../repos/... --jq .default_branch`
-   and fails the PATCH in a controlled way; use a local bare remote that is
-   clonable as the backup source while satisfying the github.com target parse.
-   Only viable if the remote coupling can be satisfied without changing safety
-   checks (e.g. clone from local path but pass github.com target separately) -
-   currently not possible because `p.Remote` is one field. This confirms a seam
-   or plan-field split is required.
+   Probe result (2026-12-15, code inspection): not viable as pure no-seam fixture.
+   `p.Remote` is used as (a) github.com target parse, (b) mirror clone source
+   (`git clone --mirror -- <p.Remote> <backup>`), and (c) nudge identity compared
+   against `remoteURL(backup)` (`githubTarget(backupSource)` must match
+   `githubTarget(p.Remote)`). A github.com URL is not locally clonable; a local
+   path is not a github.com target and would not match after clone. Pre-creating
+   backup is also refused (`backup mirror already exists`). Option 1 confirms a
+   seam/field split is required.
 
 2. **Package-private test seam for the nudge external effect (minimal code change).**
    Add `var rewriteNudge = nudge` (or equivalent) in `go/rewrite.go` and call it
    from `Rewrite()`; tests override/restore it. This removes the real
    gh/scratch-push side effect but does **not** remove pre-nudge checks
    (github.com target, gh present, backup clone from remote, backup-source/origin
-   verification, expected tip checks). The test would still need a fake `gh` on
-   PATH and a remote value/layout that passes all existing safety checks. Useful
-   only together with option 3 or a fixture that truly satisfies those checks.
+   verification, expected tip checks). Insufficient alone because backup clone
+   still requires a github.com-shaped `p.Remote`.
 
-3. **Split "clone source" from "GitHub nudge target" in Plan (explicit, reviewable).**
-   Add an explicit field used only for backup-clone source / API target
-   separation (naming must make safety meaning obvious; no ambiguous overload).
-   Production path keeps one-value behavior by default. Tests can set a local
-   clonable backup source while keeping a github.com API target string. Safety
-   constraints: origin/backup-source verification must still bind to the declared
-   source; github.com host validation remains required; no real network.
+3. **Narrow clone-seam + controlled fixture (recommended minimal code seam).**
+   Add a package-private clone hook (e.g. `var cloneMirror = defaultCloneMirror`)
+   used only by `Rewrite()` backup creation. Production default keeps current
+   `git clone --mirror -- <remote> <backup>` behavior. Test override clones from
+   a local bare repo and then sets the backup mirror's `origin` URL to the
+   github.com-shaped `p.Remote` string so existing safety checks remain
+   satisfiable and still execute: github.com target validation, backup-source
+   origin readback, work-origin == backup-source verification, GitHub API target
+   match, expected-remote tip equality, verified-tip checks. The test also needs
+   a fake `gh` on PATH (or a narrow seam for default-branch read/PATCH) and must
+   not perform real network calls. This is narrower than splitting Plan fields,
+   but still a production-code seam requiring review.
+
+4. **Split "clone source" from "GitHub nudge target" in Plan (explicit, reviewable).**
+   Add an explicit field for backup-clone source / API target separation (name
+   must make safety meaning obvious; no ambiguous overload). Production keeps
+   one-value behavior by default. Larger API surface than option 3; only prefer
+   if clone hook is judged too implicit. Same safety constraints apply.
 
 Safety constraints (required for any implementation):
 - No production behavior change; default CLI/config path unchanged.
