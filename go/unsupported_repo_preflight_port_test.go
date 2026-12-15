@@ -244,6 +244,210 @@ func TestUnsupportedRepoPreflightPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("bare-repo-preview-refused", func(t *testing.T) {
+		root := t.TempDir()
+		bare := filepath.Join(root, "repo.git")
+		cmd := exec.Command("git", "init", "--bare", bare)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init --bare: %v\n%s", err, out)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", bare)
+		goExit, goOut := runCLI(t, root, nil, bin, "preview", "--path", bare)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "bare repository is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
+	t.Run("sha256-repo-preview-refused", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "repo")
+		cmd := exec.Command("git", "init", "--object-format=sha256", repo)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init --object-format=sha256: %v\n%s", err, out)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo)
+		goExit, goOut := runCLI(t, root, nil, bin, "preview", "--path", repo)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "unsupported repository object format", "sha256"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
+	t.Run("linked-worktree-preview-refused", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "repo")
+		worktree := filepath.Join(root, "wt")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", repo},
+			{"git", "-C", repo, "config", "user.name", "Tester"},
+			{"git", "-C", repo, "config", "user.email", "t@example.com"},
+			{"git", "-C", repo, "commit", "--allow-empty", "-m", "init"},
+			{"git", "-C", repo, "worktree", "add", "-b", "wtbranch", worktree},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", worktree)
+		goExit, goOut := runCLI(t, root, nil, bin, "preview", "--path", worktree)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "linked worktree is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
+	t.Run("partial-clone-preview-refused", func(t *testing.T) {
+		root := t.TempDir()
+		src := filepath.Join(root, "src")
+		clone := filepath.Join(root, "clone")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", src},
+			{"git", "-C", src, "config", "user.name", "Tester"},
+			{"git", "-C", src, "config", "user.email", "t@example.com"},
+			{"git", "-C", src, "commit", "--allow-empty", "-m", "init"},
+			{"git", "-C", src, "config", "uploadpack.allowfilter", "true"},
+			{"git", "-C", src, "config", "uploadpack.allowanysha1inwant", "true"},
+			{"git", "clone", "--filter=blob:none", "--no-checkout", "file://" + src, clone},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", clone)
+		goExit, goOut := runCLI(t, root, nil, bin, "preview", "--path", clone)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "partial clone / promisor remote is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
+	t.Run("object-alternates-preview-refused", func(t *testing.T) {
+		root := t.TempDir()
+		src := filepath.Join(root, "src")
+		repo := filepath.Join(root, "repo")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", src},
+			{"git", "-C", src, "config", "user.name", "Tester"},
+			{"git", "-C", src, "config", "user.email", "t@example.com"},
+			{"git", "-C", src, "commit", "--allow-empty", "-m", "init"},
+			{"git", "init", "--initial-branch", "master", repo},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+		alt := filepath.Join(src, ".git", "objects")
+		info := filepath.Join(repo, ".git", "objects", "info")
+		if err := os.MkdirAll(info, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(alt+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo)
+		goExit, goOut := runCLI(t, root, nil, bin, "preview", "--path", repo)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "repository with object alternates is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
+	t.Run("env-object-alternates-preview-refused", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "repo")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", repo},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+
+		env := []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES=/tmp/objects"}
+		pyExit, pyOut := runCLI(t, root, append(pyEnv, env...), python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo)
+		goExit, goOut := runCLI(t, root, env, bin, "preview", "--path", repo)
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 1 {
+			t.Fatalf("expected exit 1, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for _, want := range []string{"error:", "repository with object alternates is not supported"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("python output missing %q:\n%s", want, pyOut)
+			}
+			if !strings.Contains(goOut, want) {
+				t.Fatalf("go output missing %q:\n%s", want, goOut)
+			}
+		}
+	})
+
 	t.Run("detached-head-rewrite-refused", func(t *testing.T) {
 		root := t.TempDir()
 		repo := filepath.Join(root, "repo")
