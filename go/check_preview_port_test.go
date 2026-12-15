@@ -382,6 +382,16 @@ func TestCLIParseErrorPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("subcommand-help-exit-code", func(t *testing.T) {
+		for _, cmdName := range []string{"check", "preview", "rewrite"} {
+			pyExit, pyOut := runCLI(t, root, pyEnv, python, "-m", "ai_repo_sanitize.cli", cmdName, "--help")
+			goExit, goOut := runCLI(t, root, nil, bin, cmdName, "--help")
+			if pyExit != goExit || pyExit != 0 {
+				t.Fatalf("%s: exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", cmdName, pyExit, goExit, pyOut, goOut)
+			}
+		}
+	})
 }
 
 func TestCheckPreviewMultiCommitOrderPortMatchesPython(t *testing.T) {
