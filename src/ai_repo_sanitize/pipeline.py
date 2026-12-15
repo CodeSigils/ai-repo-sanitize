@@ -8,6 +8,7 @@ when the caller passes ``push=True``.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -260,6 +261,21 @@ def _require_target_branch(work: Path, branch: str) -> str:
     )
 
 
+def _state_path(backup_dir: Path) -> Path:
+    backup = backup_dir.resolve()
+    return backup.with_name(backup.name + ".rewrite-state.json")
+
+
+def _write_state(backup_dir: Path | None, **fields: object) -> None:
+    if backup_dir is None:
+        return
+    path = _state_path(backup_dir)
+    payload = {"version": 1, "backup_dir": str(backup_dir.resolve()), **fields}
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def run_rewrite(plan: RewritePlan) -> RewriteReport:
     """Execute the full guarded sequence; pushes only when ``plan.push``."""
     work = plan.work_dir.resolve()
@@ -316,11 +332,30 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
     elif plan.push or plan.nudge_cache:
         raise PipelineError("rewrite with --push/--nudge-cache requires --backup-dir")
 
+    _write_state(
+        plan.backup_dir,
+        phase="backup-ready",
+        work_dir=str(work),
+        branch=plan.branch,
+        remote_url=plan.remote_url,
+        before_tree=before,
+        expected_remote=expected_remote,
+    )
+
     # Step 1 - preview: exactly what the rewrite will drop.
     report.preview = git_utils.preview_matches(work)
 
     # Step 2 - rewrite messages only.
     rewrite.rewrite_messages(work)
+    _write_state(
+        plan.backup_dir,
+        phase="rewritten-unverified",
+        work_dir=str(work),
+        branch=plan.branch,
+        remote_url=plan.remote_url,
+        before_tree=before,
+        expected_remote=expected_remote,
+    )
 
     # Step 3 - verify: same tree, no attribution left. Hard gates.
     after = git_utils.current_tree(work, plan.branch)
@@ -348,6 +383,17 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         raise PipelineError(
             f"attribution still present in {len(report.residual)} commit(s); refusing to continue"
         )
+    _write_state(
+        plan.backup_dir,
+        phase="verified",
+        work_dir=str(work),
+        branch=plan.branch,
+        remote_url=plan.remote_url,
+        before_tree=before,
+        after_tree=after,
+        verified_tip=verified_tip,
+        expected_remote=expected_remote,
+    )
 
     # Step 4 - publish only when asked, via --force-with-lease.
     if plan.push:
@@ -355,11 +401,33 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
             raise PipelineError("--push requires --remote-url")
         if expected_remote is None or backup_source is None:
             raise PipelineError("push requires a verified mirror backup")
+        _write_state(
+            plan.backup_dir,
+            phase="publish-started",
+            work_dir=str(work),
+            branch=plan.branch,
+                remote_url=plan.remote_url,
+            before_tree=before,
+            after_tree=after,
+            verified_tip=verified_tip,
+            expected_remote=expected_remote,
+        )
         publish.publish(
             work, plan.remote_url, plan.branch, verified_tip=verified_tip,
             expected_remote=expected_remote, backup_source=backup_source,
         )
         report.pushed = True
+        _write_state(
+            plan.backup_dir,
+            phase="pushed",
+            work_dir=str(work),
+            branch=plan.branch,
+                remote_url=plan.remote_url,
+            before_tree=before,
+            after_tree=after,
+            verified_tip=verified_tip,
+            expected_remote=expected_remote,
+        )
 
     # Step 5 - check the surfaces: contributors widget cache.
     pair = split_remote(plan.remote_url) if plan.remote_url else None
@@ -380,4 +448,16 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         # Toggle pushes the refresh branch itself and rolls back on Ctrl-C.
         toggle_default_branch(work, owner, repo, plan.branch, verified_tip=verified_tip)
 
+    _write_state(
+        plan.backup_dir,
+        phase="completed",
+        work_dir=str(work),
+        branch=plan.branch,
+        remote_url=plan.remote_url,
+        before_tree=before,
+        after_tree=report.after_tree,
+        verified_tip=locals().get("verified_tip"),
+        expected_remote=expected_remote,
+        pushed=report.pushed,
+    )
     return report

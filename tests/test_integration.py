@@ -100,6 +100,13 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertEqual(report.before_tree, report.after_tree)
         self.assertEqual(report.residual, [])
         self.assertTrue(backup.is_dir())  # escape hatch existed before the push
+        state_path = backup.with_name(backup.name + ".rewrite-state.json")
+        self.assertTrue(state_path.exists(), state_path)
+        import json
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["phase"], "completed")
+        self.assertTrue(state["pushed"])
+        self.assertIsNotNone(state.get("verified_tip"))
 
         # The rewritten remote: agent attribution gone, human co-author kept,
         # tree identical to the pre-rewrite tree.
@@ -311,6 +318,14 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertNotIn("Co-authored-by: Claude", log)
         self.assertNotIn("Ultraworked", log)
         self.assertIn("Co-authored-by: Pat <pat@example.com>", log)
+        state_path = backup.with_name(backup.name + ".rewrite-state.json")
+        self.assertTrue(state_path.exists(), state_path)
+        import json
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["phase"], "publish-started")
+        self.assertEqual(state["expected_remote"], original)
+        self.assertEqual(state["verified_tip"], local)
+        self.assertEqual(state["before_tree"], state["after_tree"])
 
     def test_replacement_added_before_filter_is_not_published_or_lost(self) -> None:
         before = subprocess.run(
