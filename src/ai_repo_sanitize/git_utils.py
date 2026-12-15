@@ -104,9 +104,9 @@ def _checked_commit_ids(work: Path) -> bytes:
                     if not data:
                         raise GitError("truncated git cat-file commit")
                     if b"\x00" in data:
+                        commit_id = commit.decode("ascii", "replace")
                         raise GitError(
-                            f"commit {commit.decode('ascii')} contains NUL bytes; "
-                            "refusing incomplete scan"
+                            f"commit {commit_id} contains NUL bytes; refusing incomplete scan"
                         )
                     size -= len(data)
                 if process.stdout.read(1) != b"\n":
@@ -158,7 +158,11 @@ def preview_matches(work: Path) -> list[tuple[str, str]]:
         detail = (result.stderr or result.stdout).decode("utf-8", "replace").strip()
         raise GitError(f"git log failed: {detail}")
     matches: list[tuple[str, str]] = []
-    for line in result.stdout.decode("utf-8").splitlines():
+    try:
+        lines = result.stdout.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise GitError("git log output is not valid UTF-8") from exc
+    for line in lines:
         if line.strip():
             full_sha, _, subject = line.partition(" ")
             matches.append((full_sha, subject))
@@ -182,5 +186,9 @@ def commit_messages(work: Path, *, required_commit: str | None = None) -> list[t
     fields = result.stdout.rstrip(b"\x00").split(b"\x00")
     pairs: list[tuple[str, bytes]] = []
     for i in range(0, len(fields) - 1, 2):
-        pairs.append((fields[i].decode("ascii").strip(), fields[i + 1]))
+        try:
+            sha = fields[i].decode("ascii").strip()
+        except UnicodeDecodeError as exc:
+            raise GitError("git log output contains a non-ASCII commit ID") from exc
+        pairs.append((sha, fields[i + 1]))
     return pairs

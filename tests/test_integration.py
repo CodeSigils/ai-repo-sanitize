@@ -919,5 +919,44 @@ class AllRefScanTest(unittest.TestCase):
             self.assertEqual([subject for _, subject in preview], ["docs: side history"])
 
 
+
+class MalformedEncodingTest(unittest.TestCase):
+    def test_preview_invalid_utf8_raises_git_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "repo"
+            work.mkdir()
+            _git(work, "init", "--initial-branch", "master")
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            (work / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(work, "add", "f.txt")
+            _git(work, "commit", "-m", "chore: normal")
+            # craft a commit object with invalid UTF-8 in message
+            tree = subprocess.run(
+                ["git", "rev-parse", "HEAD^{tree}"],
+                cwd=work, check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            parent = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=work, check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            msg = b"feat: bad\xff subject\n\nCo-authored-by: Claude <noreply@anthropic.com>\n"
+            commit_obj = (
+                b"tree " + tree.encode() + b"\n"
+                b"parent " + parent.encode() + b"\n"
+                b"author Tester <t@example.com> 0 +0000\n"
+                b"committer Tester <t@example.com> 0 +0000\n\n" + msg
+            )
+            proc = subprocess.run(
+                ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+                cwd=work, input=commit_obj, check=True, capture_output=True,
+            )
+            sha = proc.stdout.decode().strip()
+            _git(work, "update-ref", "refs/heads/master", sha)
+            with self.assertRaises(git_utils.GitError) as ctx:
+                git_utils.preview_matches(work)
+            self.assertIn("not valid UTF-8", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
