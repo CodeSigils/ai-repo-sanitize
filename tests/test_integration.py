@@ -136,6 +136,32 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertEqual(report.residual, [])
         self.assertEqual([], [p.name for p in self.root.rglob("*.rewrite-state.json")])
 
+    def test_rewrite_with_backup_no_push_records_completed_marker(self) -> None:
+        backup = self.root / "backup-no-push.git"
+        report = pipeline.run_rewrite(RewritePlan(
+            work_dir=self.work,
+            branch="master",
+            remote_url=str(self.bare),
+            backup_dir=backup,
+        ))
+
+        self.assertFalse(report.pushed)
+        self.assertEqual(report.before_tree, report.after_tree)
+        self.assertEqual(report.residual, [])
+        self.assertTrue(backup.is_dir())
+        state_path = backup.with_name(backup.name + ".rewrite-state.json")
+        self.assertTrue(state_path.exists(), state_path)
+        import json
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["version"], 1)
+        self.assertEqual(state["phase"], "completed")
+        self.assertFalse(state["pushed"])
+        self.assertIsNotNone(state.get("verified_tip"))
+        self.assertEqual(state["branch"], "master")
+        self.assertEqual(state["remote_url"], str(self.bare))
+        self.assertEqual(state["before_tree"], report.before_tree)
+        self.assertEqual(state["after_tree"], report.after_tree)
+
     def test_nudge_rejects_non_github_remote_before_backup(self) -> None:
         backup = self.root / "nudge-invalid.git"
         before = subprocess.run(
