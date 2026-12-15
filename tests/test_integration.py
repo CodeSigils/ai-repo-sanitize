@@ -172,6 +172,50 @@ class EndToEndRewriteTest(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(after, before)
 
+    def test_nudge_failure_records_nudge_started_marker(self) -> None:
+        from ai_repo_sanitize import publish
+
+        real_git = git_utils.git
+
+        def clone_local(
+            cwd: Path, *args: str, check: bool = True
+        ) -> subprocess.CompletedProcess[str]:
+            if args and args[0] == "clone":
+                return real_git(
+                    cwd, "clone", "--mirror", "--", str(self.bare), args[-1], check=check
+                )
+            return real_git(cwd, *args, check=check)
+
+        backup = self.root / "nudge-marker.git"
+        with (
+            mock.patch.object(pipeline, "gh_available", return_value=True),
+            mock.patch.object(git_utils, "git", side_effect=clone_local),
+            mock.patch.object(publish, "origin_url", return_value="https://github.com/owner/repo.git"),
+            mock.patch.object(publish, "verify_origin"),
+            mock.patch.object(publish, "add_origin"),
+            mock.patch.object(pipeline, "contributors_via_api", side_effect=RuntimeError("skip")),
+            mock.patch.object(
+                pipeline,
+                "toggle_default_branch",
+                side_effect=git_utils.GitError("scratch push failed; outcome may be unknown"),
+            ),
+            self.assertRaisesRegex(git_utils.GitError, "outcome may be unknown"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work,
+                branch="master",
+                remote_url="https://github.com/owner/repo",
+                backup_dir=backup,
+                nudge_cache=True,
+            ))
+        state_path = backup.with_name(backup.name + ".rewrite-state.json")
+        self.assertTrue(state_path.exists(), state_path)
+        import json
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["phase"], "nudge-started")
+        self.assertEqual(state["remote_url"], "https://github.com/owner/repo")
+        self.assertIsNotNone(state.get("verified_tip"))
+
     def test_push_refuses_mismatched_destination_before_rewrite(self) -> None:
         other = self.root / "other.git"
         _git(self.root, "init", "--bare", "--initial-branch", "master", str(other))

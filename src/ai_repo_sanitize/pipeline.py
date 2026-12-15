@@ -445,6 +445,18 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         publish.add_origin(work, plan.remote_url or "")
         publish.verify_origin(work, backup_source)
         owner, repo = nudge_target
+        _write_state(
+            plan.backup_dir,
+            phase="nudge-started",
+            work_dir=str(work),
+            branch=plan.branch,
+            remote_url=plan.remote_url,
+            before_tree=before,
+            after_tree=report.after_tree,
+            verified_tip=locals().get("verified_tip"),
+            expected_remote=expected_remote,
+            pushed=report.pushed,
+        )
         # Toggle pushes the refresh branch itself and rolls back on Ctrl-C.
         toggle_default_branch(work, owner, repo, plan.branch, verified_tip=verified_tip)
 
