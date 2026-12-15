@@ -895,3 +895,131 @@ func TestCheckPreviewNoteRefScanPortMatchesPython(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckPreviewRemoteTrackingRefScanPortMatchesPython(t *testing.T) {
+	python := "python3"
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	goDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyEnv := []string{"PYTHONPATH=" + filepath.Join(goDir, "..", "src")}
+	bin := filepath.Join(t.TempDir(), "ai-repo-sanitize")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/ai-repo-sanitize")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go port: %v\n%s", err, out)
+	}
+
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	run := func(name string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+	}
+	commit := func(date, msg string) string {
+		t.Helper()
+		cmd := exec.Command("git", "-C", repo, "commit", "--allow-empty", "-m", msg)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("commit: %v\n%s", err, out)
+		}
+		out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	run("git", "init", "--initial-branch", "master", repo)
+	run("git", "-C", repo, "config", "user.name", "Tester")
+	run("git", "-C", repo, "config", "user.email", "t@example.com")
+	commit("2026-01-01T00:00:00Z", "feat: base clean")
+	run("git", "-C", repo, "checkout", "-q", "-b", "hidden")
+	bad := commit("2026-01-02T00:00:00Z", "feat: remote-tracking bad\n\nCo-authored-by: Claude <noreply@anthropic.com>\n")
+	run("git", "-C", repo, "update-ref", "refs/remotes/origin/hidden", bad)
+	run("git", "-C", repo, "checkout", "-q", "master")
+	run("git", "-C", repo, "branch", "-D", "hidden")
+
+	t.Run("check-text", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", repo)
+		goExit, goOut := runCLI(t, repo, nil, bin, "check", "--path", repo)
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyOut != goOut {
+			t.Fatalf("output mismatch\npython:\n%q\ngo:\n%q", pyOut, goOut)
+		}
+		for _, want := range []string{"2 commit(s) scanned across all refs, 1 with AI attribution", "feat: remote-tracking bad"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("output missing %q:\n%s", want, pyOut)
+			}
+		}
+	})
+
+	t.Run("preview-text", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo)
+		goExit, goOut := runCLI(t, repo, nil, bin, "preview", "--path", repo)
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyOut != goOut {
+			t.Fatalf("output mismatch\npython:\n%q\ngo:\n%q", pyOut, goOut)
+		}
+		for _, want := range []string{"1 commit(s) would change across all refs:", "feat: remote-tracking bad"} {
+			if !strings.Contains(pyOut, want) {
+				t.Fatalf("output missing %q:\n%s", want, pyOut)
+			}
+		}
+	})
+
+	t.Run("check-json", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "check", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "check", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		if pyJSON["scanned_commit_count"] != float64(2) {
+			t.Fatalf("unexpected scanned_commit_count: %#v", pyJSON["scanned_commit_count"])
+		}
+		commits := pyJSON["offending_commits"].([]any)
+		if len(commits) != 1 {
+			t.Fatalf("expected 1 commit: %#v", commits)
+		}
+		entry, _ := commits[0].(map[string]any)
+		if entry["subject"] != "feat: remote-tracking bad" {
+			t.Fatalf("unexpected commit: %#v", entry)
+		}
+	})
+
+	t.Run("preview-json", func(t *testing.T) {
+		pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", "preview", "--path", repo, "--format", "json")
+		goExit, goOut := runCLI(t, repo, nil, bin, "preview", "--path", repo, "--format", "json")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		pyJSON := parseJSONOutput(t, "python", pyOut)
+		goJSON := parseJSONOutput(t, "go", goOut)
+		if !reflect.DeepEqual(pyJSON, goJSON) {
+			t.Fatalf("json mismatch\npython: %#v\ngo: %#v", pyJSON, goJSON)
+		}
+		commits := pyJSON["matching_commits"].([]any)
+		if len(commits) != 1 {
+			t.Fatalf("expected 1 commit: %#v", commits)
+		}
+		entry, _ := commits[0].(map[string]any)
+		if entry["subject"] != "feat: remote-tracking bad" {
+			t.Fatalf("unexpected commit: %#v", entry)
+		}
+	})
+}
