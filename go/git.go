@@ -106,6 +106,18 @@ func hasPartialClone(dir string) bool {
 	return false
 }
 
+func requireSupportedObjectFormat(dir string) error {
+	out, err := git(dir, "rev-parse", "--show-object-format")
+	if err != nil {
+		return fmt.Errorf("cannot determine repository object format: %s", dir)
+	}
+	format := strings.TrimSpace(string(out))
+	if format != "sha1" {
+		return fmt.Errorf("unsupported repository object format %q: %s", format, dir)
+	}
+	return nil
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
@@ -114,6 +126,9 @@ func requireRepo(dir string) error {
 			return fmt.Errorf("bare repository is not supported: %s", dir)
 		}
 		return fmt.Errorf("not a git repository: %s", dir)
+	}
+	if err := requireSupportedObjectFormat(dir); err != nil {
+		return err
 	}
 	linked, err := isLinkedWorktree(dir)
 	if err != nil {

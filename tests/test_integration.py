@@ -1038,6 +1038,21 @@ class RewritePreflightTest(unittest.TestCase):
                 pipeline.run_rewrite(RewritePlan(work_dir=work, branch="master"))
             self.assertIn("object alternates is not supported", str(ctx.exception))
 
+    def test_sha256_repository_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "repo"
+            work.mkdir()
+            _git(work, "init", "--initial-branch", "master", "--object-format=sha256")
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            (work / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(work, "add", "f.txt")
+            _git(work, "commit", "-m", "chore: normal")
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(RewritePlan(work_dir=work, branch="master"))
+            self.assertIn("unsupported repository object format", str(ctx.exception))
+            self.assertIn("sha256", str(ctx.exception))
+
     def test_partial_clone_repository_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "src"

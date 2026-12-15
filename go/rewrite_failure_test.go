@@ -416,3 +416,20 @@ func TestRewriteRejectsPartialClone(t *testing.T) {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
 }
+
+func TestRewriteRejectsSHA256Repository(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "repo")
+	runGit(t, root, "init", "--initial-branch=master", "--object-format=sha256", work)
+	runGit(t, work, "config", "user.name", "Tester")
+	runGit(t, work, "config", "user.email", "t@example.com")
+	if err := os.WriteFile(filepath.Join(work, "f.txt"), []byte("ok\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, work, "add", "f.txt")
+	runGit(t, work, "commit", "-m", "chore: normal")
+	report, err := Rewrite(Plan{Work: work, Branch: "master"})
+	if err == nil || !strings.Contains(err.Error(), "unsupported repository object format") || !strings.Contains(err.Error(), "sha256") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}

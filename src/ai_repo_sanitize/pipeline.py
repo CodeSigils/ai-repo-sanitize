@@ -128,6 +128,15 @@ def _has_partial_clone(work: Path) -> bool:
     return any(result.returncode == 0 and result.stdout.strip() for result in checks)
 
 
+def _require_supported_object_format(work: Path) -> None:
+    result = git_utils.git(work, "rev-parse", "--show-object-format", check=False)
+    if result.returncode != 0:
+        raise PipelineError(f"cannot determine repository object format: {work}")
+    fmt = result.stdout.strip()
+    if fmt != "sha1":
+        raise PipelineError(f"unsupported repository object format {fmt!r}: {work}")
+
+
 def _require_git_repo(work: Path) -> None:
     result = git_utils.git(work, "rev-parse", "--is-inside-work-tree", check=False)
     if result.returncode != 0 or result.stdout.strip() != "true":
@@ -135,6 +144,7 @@ def _require_git_repo(work: Path) -> None:
         if bare.returncode == 0 and bare.stdout.strip() == "true":
             raise PipelineError(f"bare repository is not supported: {work}")
         raise PipelineError(f"not a git repository: {work}")
+    _require_supported_object_format(work)
     if _is_linked_worktree(work):
         raise PipelineError(f"linked worktree is not supported: {work}")
     if _has_env_object_alternates() or _has_object_alternates(work):
