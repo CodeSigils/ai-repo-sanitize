@@ -173,6 +173,48 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertEqual(state["after_tree"], report.after_tree)
         self.assertIsNone(state.get("expected_remote"))
 
+    def test_rewrite_failure_after_backup_leaves_backup_ready_marker(self) -> None:
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        fake = self.root / "fakebin-filter-fail"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "echo 'simulated filter-repo failure' >&2\n"
+            "exit 17\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment["PATH"] = str(fake) + os.pathsep + environment.get("PATH", "")
+        backup = self.root / "backup-rewrite-fail.git"
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup)],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertTrue(backup.is_dir())
+        remote_master = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote_master, before)
+        state_path = backup.with_name(backup.name + ".rewrite-state.json")
+        self.assertTrue(state_path.exists(), state_path)
+        import json
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["version"], 1)
+        self.assertEqual(state["phase"], "backup-ready")
+        self.assertEqual(state["branch"], "master")
+        self.assertEqual(state["remote_url"], str(self.bare))
+        self.assertEqual(state["work_dir"], str(self.work.resolve()))
+        self.assertEqual(state["backup_dir"], str(backup.resolve()))
+        self.assertIsNotNone(state.get("before_tree"))
+        self.assertIsNone(state.get("expected_remote"))
+
     def test_nudge_rejects_non_github_remote_before_backup(self) -> None:
         backup = self.root / "nudge-invalid.git"
         before = subprocess.run(
