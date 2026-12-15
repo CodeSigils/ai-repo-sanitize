@@ -975,5 +975,40 @@ class MalformedEncodingTest(unittest.TestCase):
             self.assertIn("not valid UTF-8", str(ctx.exception))
 
 
+class RewritePreflightTest(unittest.TestCase):
+    def test_dirty_worktree_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "repo"
+            work.mkdir()
+            _git(work, "init", "--initial-branch", "master")
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.com")
+            (work / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(work, "add", "f.txt")
+            _git(work, "commit", "-m", "chore: normal")
+            (work / "dirty.txt").write_text("dirty\n", encoding="utf-8")
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(RewritePlan(work_dir=work, branch="master"))
+            self.assertIn("staged, unstaged, or untracked changes", str(ctx.exception))
+
+    def test_shallow_worktree_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            origin = Path(td) / "origin.git"
+            _git(Path(td), "init", "--bare", "--initial-branch=master", str(origin))
+            src = Path(td) / "src"
+            _git(Path(td), "clone", str(origin), str(src))
+            _git(src, "config", "user.name", "Tester")
+            _git(src, "config", "user.email", "t@example.com")
+            (src / "f.txt").write_text("ok\n", encoding="utf-8")
+            _git(src, "add", "f.txt")
+            _git(src, "commit", "-m", "chore: normal")
+            _git(src, "push", "origin", "HEAD:master")
+            shallow = Path(td) / "shallow"
+            _git(Path(td), "clone", "--depth=1", f"file://{origin}", str(shallow))
+            with self.assertRaises(pipeline.PipelineError) as ctx:
+                pipeline.run_rewrite(RewritePlan(work_dir=shallow, branch="master"))
+            self.assertIn("shallow repository", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

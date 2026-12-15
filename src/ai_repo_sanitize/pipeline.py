@@ -100,10 +100,37 @@ def run_check(work: Path) -> verify.CheckResult:
     return verify.check_attribution(work)
 
 
+def _require_rewrite_ready(work: Path) -> None:
+    shallow = git_utils.git(work, "rev-parse", "--is-shallow-repository", check=False)
+    if shallow.returncode != 0:
+        detail = (shallow.stderr or shallow.stdout).strip()
+        suffix = f": {detail}" if detail else ""
+        raise PipelineError("could not determine repository depth" + suffix)
+    if shallow.stdout.strip() == "true":
+        raise PipelineError(
+            "cannot rewrite a shallow repository; obtain complete history first"
+        )
+    if shallow.stdout.strip() != "false":
+        raise PipelineError("could not determine repository depth")
+    status = git_utils.git(
+        work, "status", "--porcelain=v1", "-z", "--untracked-files=normal", check=False,
+    )
+    if status.returncode != 0:
+        detail = (status.stderr or status.stdout).strip()
+        suffix = f": {detail}" if detail else ""
+        raise PipelineError("could not check working tree status" + suffix)
+    if status.stdout:
+        raise PipelineError(
+            "cannot rewrite with staged, unstaged, or untracked changes; "
+            "preserve them outside the work tree first"
+        )
+
+
 def run_rewrite(plan: RewritePlan) -> RewriteReport:
     """Execute the full guarded sequence; pushes only when ``plan.push``."""
     work = plan.work_dir.resolve()
     _require_git_repo(work)
+    _require_rewrite_ready(work)
     report = RewriteReport(plan=plan)
     if plan.push and not plan.remote_url:
         raise PipelineError("--push requires --remote-url")
