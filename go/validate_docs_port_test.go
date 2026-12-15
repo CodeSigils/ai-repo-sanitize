@@ -208,4 +208,31 @@ func TestValidateDocsPortMatchesPython(t *testing.T) {
 			t.Fatalf("missing mapped-not-invoked finding\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("workflow-map-missing-entry-fails", func(t *testing.T) {
+		root := t.TempDir()
+		writeValidateFixture(t, root, today, false)
+		mapPath := filepath.Join(root, "docs/reference/ci-workflow-map.md")
+		content, err := os.ReadFile(mapPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker := "<!-- ci-script-map: workflow=.github/workflows/ci.yml script=scripts/check-doc-claims.py -->\n"
+		updated := strings.Replace(string(content), marker, "", 1)
+		if updated == string(content) {
+			t.Fatal("expected workflow-map marker to replace")
+		}
+		if err := os.WriteFile(mapPath, []byte(updated), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runValidateDocs(t, root, python, script, "--root", root, "--today", today)
+		goExit, goOut := runValidateDocs(t, root, bin, "--root", root, "--today", today)
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		needle := "CI workflow map is missing entry: .github/workflows/ci.yml -> scripts/check-doc-claims.py"
+		if !strings.Contains(pyOut, needle) || !strings.Contains(goOut, needle) {
+			t.Fatalf("missing workflow-map entry finding\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
 }

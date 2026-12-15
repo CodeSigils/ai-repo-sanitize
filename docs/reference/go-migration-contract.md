@@ -92,13 +92,13 @@ documentation validator at `go/cmd/validate-docs` has a Go differential test
 (`go/validate_docs_port_test.go`) comparing Python and Go on disposable fixture
 roots for clean, broken-link, stale-review, and workflow-map-drift cases
 (unmapped workflow-invoked script; mapped script not invoked by workflow;
-`--root`/`--today`).
+missing CI workflow-map marker; `--root`/`--today`).
 The existing Python fixture suite also runs against the Go
 validator: 17 findings tests exercise Go, while the usage-error test still
 exercises Python. Direct heading-slug comparisons cover selected Unicode,
 inline links and adjacent emphasis; they exposed and now guard a Go mismatch
 for multiple emphasized spans. More Markdown edge cases (duplicate/fenced
-headings, other workflow-map drift shapes such as missing map marker, usage/default-root/error parity) need
+headings, usage/default-root/error parity) need
 broader parity testing. All seven maintainer commands now have experimental
 Go counterparts; none replaces its Python workflow or hook, and all need
 broader validation before cutover.
