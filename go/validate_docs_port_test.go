@@ -153,4 +153,33 @@ func TestValidateDocsPortMatchesPython(t *testing.T) {
 			t.Fatalf("missing stale finding\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("workflow-map-drift-fails", func(t *testing.T) {
+		root := t.TempDir()
+		writeValidateFixture(t, root, today, false)
+		ciPath := filepath.Join(root, ".github/workflows/ci.yml")
+		f, err := os.OpenFile(ciPath, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("      - run: python3 scripts/extra-unmapped.py\n"); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "scripts/extra-unmapped.py"), []byte("#!/usr/bin/env python3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runValidateDocs(t, root, python, script, "--root", root, "--today", today)
+		goExit, goOut := runValidateDocs(t, root, bin, "--root", root, "--today", today)
+		if pyExit != goExit || pyExit != 1 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		needle := "workflow script is not mapped: .github/workflows/ci.yml -> scripts/extra-unmapped.py"
+		if !strings.Contains(pyOut, needle) || !strings.Contains(goOut, needle) {
+			t.Fatalf("missing workflow-map drift finding\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
 }
