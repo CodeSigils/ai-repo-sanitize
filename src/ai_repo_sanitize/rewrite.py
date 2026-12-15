@@ -52,6 +52,62 @@ def _find_filter_repo() -> str:
     )
 
 
+def _ref_fingerprint(work: Path) -> dict[str, tuple[str, str]]:
+    """Return refname -> (objectname, symref) for all refs."""
+    result = git_bytes(
+        work,
+        "--no-replace-objects",
+        "for-each-ref",
+        "--format=%(refname)%00%(objectname)%00%(symref)",
+        check=False,
+    )
+    if result.returncode != 0:
+        raise GitError("could not enumerate refs for rewrite fingerprint")
+    fingerprint: dict[str, tuple[str, str]] = {}
+    for line in result.stdout.splitlines():
+        if not line:
+            continue
+        parts = line.split(b"\0")
+        if len(parts) < 3:
+            raise GitError("could not parse ref fingerprint during rewrite")
+        name = os.fsdecode(parts[0])
+        oid = os.fsdecode(parts[1])
+        symref = os.fsdecode(parts[2])
+        if not name or not oid:
+            raise GitError("could not parse ref fingerprint during rewrite")
+        fingerprint[name] = (oid, symref)
+    return fingerprint
+
+
+def _unexpected_ref_changes(
+    before: dict[str, tuple[str, str]],
+    after: dict[str, tuple[str, str]],
+    allowed: set[str],
+) -> list[str]:
+    """Return unexpected ref deltas; planned rewritten refs may change OID."""
+    changes: list[str] = []
+    for name in sorted(before):
+        if name not in after:
+            changes.append(f"deleted {name}")
+            continue
+        if before[name] != after[name] and name not in allowed:
+            changes.append(f"changed {name}")
+    for name in sorted(after):
+        if name not in before:
+            changes.append(f"added {name}")
+    for name in sorted(after):
+        if name.startswith("refs/replace/"):
+            changes.append(f"replacement ref present {name}")
+    # Deduplicate while preserving order.
+    seen: set[str] = set()
+    out: list[str] = []
+    for change in changes:
+        if change not in seen:
+            seen.add(change)
+            out.append(change)
+    return out
+
+
 def rewrite_messages(work: Path) -> subprocess.CompletedProcess[str]:
     """Rewrite commit messages in the clone at *work* (no push happens here).
 
@@ -60,11 +116,8 @@ def rewrite_messages(work: Path) -> subprocess.CompletedProcess[str]:
     against the check being fooled by a reused directory.
     """
     executable = _find_filter_repo()
-    refs_result = git_bytes(work, "--no-replace-objects", "for-each-ref", "--format=%(refname)",
-                            check=False)
-    if refs_result.returncode:
-        raise GitError("could not enumerate refs before rewrite")
-    refs = [os.fsdecode(ref) for ref in refs_result.stdout.splitlines()]
+    before = _ref_fingerprint(work)
+    refs = list(before)
     if not refs:
         raise GitError("no refs to rewrite")
     if any(ref.startswith("refs/replace/") for ref in refs):
@@ -81,4 +134,11 @@ def rewrite_messages(work: Path) -> subprocess.CompletedProcess[str]:
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise GitError("git filter-repo failed" + (f": {detail}" if detail else ""))
+    after = _ref_fingerprint(work)
+    changes = _unexpected_ref_changes(before, after, allowed=set(refs))
+    if changes:
+        detail = "; ".join(changes[:5])
+        if len(changes) > 5:
+            detail += f" (+{len(changes) - 5} more)"
+        raise GitError(f"unexpected ref changes detected during rewrite: {detail}")
     return result

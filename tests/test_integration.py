@@ -397,7 +397,7 @@ class EndToEndRewriteTest(unittest.TestCase):
             env=environment, capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
-        self.assertIn("attribution still present", result.stderr)
+        self.assertIn("unexpected ref changes detected during rewrite", result.stderr)
         remote_master = subprocess.run(
             ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
             capture_output=True, text=True, check=True,
@@ -451,7 +451,7 @@ class EndToEndRewriteTest(unittest.TestCase):
             env=environment, capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
-        self.assertIn("attribution still present", result.stderr)
+        self.assertIn("unexpected ref changes detected during rewrite", result.stderr)
         remote_master = subprocess.run(
             ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
             capture_output=True, text=True, check=True,
@@ -505,7 +505,7 @@ class EndToEndRewriteTest(unittest.TestCase):
             env=environment, capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
-        self.assertIn("attribution still present", result.stderr)
+        self.assertIn("unexpected ref changes detected during rewrite", result.stderr)
         remote_master = subprocess.run(
             ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
             capture_output=True, text=True, check=True,
@@ -559,7 +559,7 @@ class EndToEndRewriteTest(unittest.TestCase):
             env=environment, capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
-        self.assertIn("attribution still present", result.stderr)
+        self.assertIn("unexpected ref changes detected during rewrite", result.stderr)
         remote_master = subprocess.run(
             ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
             capture_output=True, text=True, check=True,
@@ -616,7 +616,7 @@ class EndToEndRewriteTest(unittest.TestCase):
             env=environment, capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
-        self.assertIn("attribution still present", result.stderr)
+        self.assertIn("unexpected ref changes detected during rewrite", result.stderr)
         remote_master = subprocess.run(
             ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
             capture_output=True, text=True, check=True,
@@ -632,6 +632,61 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertNotEqual(remote_injected.returncode, 0)
         local_injected = subprocess.run(
             ["git", "-C", str(self.work), "rev-parse", "--verify", "refs/keep-around/injected"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(local_injected, injected)
+
+    def test_benign_ref_added_during_filter_is_refused(self) -> None:
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        tree = subprocess.run(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=self.work, capture_output=True,
+            text=True, check=True,
+        ).stdout.strip()
+        injected = subprocess.run(
+            ["git", "commit-tree", tree, "-m", "late benign"],
+            cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        executable = shutil.which("git-filter-repo") or str(
+            Path(sys.executable).parent / "git-filter-repo"
+        )
+        fake = self.root / "fakebin-benign-ref"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            '#!/bin/sh\ngit update-ref "refs/heads/benign-injected" "$TEST_INJECTED" || exit $?\n'
+            'exec "$TEST_FILTER" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_INJECTED": injected,
+            "TEST_FILTER": executable,
+        })
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir",
+             str(self.root / "benign-ref-race-backup.git"), "--push"],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("unexpected ref", result.stderr.lower())
+        remote_master = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote_master, before)
+        remote_injected = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "--verify",
+             "refs/heads/benign-injected"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(remote_injected.returncode, 0)
+        local_injected = subprocess.run(
+            ["git", "-C", str(self.work), "rev-parse", "--verify", "refs/heads/benign-injected"],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
         self.assertEqual(local_injected, injected)

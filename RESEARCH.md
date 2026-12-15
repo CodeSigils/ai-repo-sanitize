@@ -280,6 +280,24 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Benign ref added during filter-repo (2026-12-15, disposable local
+    fixture)** — The wrapper created `refs/heads/benign-injected` pointing to a
+    clean commit (no attribution) during filter-repo. Before this change the
+    rewrite could publish while leaving the benign injected ref local (gap:
+    attribution-only post-scan). Python rewrite now captures pre/post ref
+    fingerprints (name -> OID+symref) around filter-repo and fails closed on
+    unexpected ref deltas (added, deleted, or changed outside the enumerated
+    rewrite-ref set; replacement refs). The fixture fails closed with
+    `unexpected ref changes detected during rewrite: added ...`, remote master
+    unchanged, injected ref not published, local injected ref preserved.
+    Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_benign_ref_added_during_filter_is_refused`;
+    implementation `src/ai_repo_sanitize/rewrite.py`. Go parity not yet
+    implemented. Does not prove safety for OID changes to existing allowed refs
+    during rewrite (permitted by design), concurrent ref transactions,
+    post-fingerprint/pre-publish races, full namespace freeze, or real-remote
+    behavior.
+
   - **Push failure after local rewrite (2026-12-15, disposable local fixture)**
     — A fake `git` wrapper made `git push` fail after the rewrite completed
     locally. The command failed closed (`git push failed`), the remote
