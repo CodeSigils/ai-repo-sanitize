@@ -1,0 +1,103 @@
+package sanitize
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runVerifyURLs(t *testing.T, root, goDir, pythonScript string) (string, string, int) {
+	t.Helper()
+
+	python := exec.Command("python3", pythonScript, "--root", root)
+	python.Env = os.Environ()
+	pyOut, pyErr := python.CombinedOutput()
+	pyExit := 0
+	if pyErr != nil {
+		if exitErr, ok := pyErr.(*exec.ExitError); ok {
+			pyExit = exitErr.ExitCode()
+		} else {
+			t.Fatalf("run python verify-urls: %v", pyErr)
+		}
+	}
+
+	bin := filepath.Join(t.TempDir(), "verify-urls")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/verify-urls")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go verify-urls: %v\n%s", err, out)
+	}
+	goCmd := exec.Command(bin, "--root", root)
+	goOut, goErr := goCmd.CombinedOutput()
+	goExit := 0
+	if goErr != nil {
+		if exitErr, ok := goErr.(*exec.ExitError); ok {
+			goExit = exitErr.ExitCode()
+		} else {
+			t.Fatalf("run go verify-urls: %v", goErr)
+		}
+	}
+
+	return string(pyOut), string(goOut), pyExit*100 + goExit
+}
+
+func TestVerifyURLsPortMatchesPython(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goDir := wd
+	pythonScript := filepath.Join(filepath.Dir(wd), "scripts", "verify-urls.py")
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("missing"))
+		}
+	}))
+	defer server.Close()
+
+	t.Run("reachable-url-pass", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+server.URL+"/ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 0 {
+			t.Fatalf("expected both exits 0, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		want := "  [ok] README.md: " + server.URL + "/ok\nverify-urls: PASS (1 unique URLs reachable)\n"
+		if pyOut != want {
+			t.Fatalf("unexpected python output:\n%s", pyOut)
+		}
+		if goOut != want {
+			t.Fatalf("unexpected go output:\n%s", goOut)
+		}
+	})
+
+	t.Run("unreachable-url-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/missing"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 404)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+}

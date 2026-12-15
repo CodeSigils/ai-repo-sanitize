@@ -205,4 +205,31 @@ func run(root string) int {
 	return 0
 }
 
-func main() { os.Exit(run(".")) }
+func parseRoot(args []string) (string, error) {
+	root := "."
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--root":
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("--root requires a path")
+			}
+			i++
+			root = args[i]
+		case strings.HasPrefix(arg, "--root="):
+			root = strings.TrimPrefix(arg, "--root=")
+		default:
+			return "", fmt.Errorf("unknown argument: %s", arg)
+		}
+	}
+	return root, nil
+}
+
+func main() {
+	root, err := parseRoot(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "verify-urls:", err)
+		os.Exit(2)
+	}
+	os.Exit(run(root))
+}

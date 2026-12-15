@@ -71,9 +71,12 @@ allow-bodyless/Dependabot exemption parity, unusual Unicode line separators and
 other edge cases remain unverified. An experimental URL verifier at `go/cmd/verify-urls` has
 offline tests for extraction, hidden files, HEAD-to-GET fallback, failures,
 and request retries. A differential fixture checks Unicode whitespace and
-line boundaries, including a fenced example. Its default root is the working directory; Python uses
-the script's repository. Network error messages and full extraction and
-redirect parity have not been established. None of the Go ports replaces a
+line boundaries, including a fenced example. A Go differential test
+(`go/verify_urls_port_test.go`) compares Python and Go on a disposable fixture
+root served by a local HTTP server for a reachable URL pass case and an
+unreachable HTTP 404 failure case (`--root`; Python `--root` added for fixture
+targeting, defaulting to the script repository as before). Network error
+messages and full extraction and redirect parity have not been established. None of the Go ports replaces a
 hook or workflow command. An experimental pull-request readiness checker at
 `go/cmd/check-pr-readiness` has differential tests with a fake GitHub CLI for
 passing, blocked, missing-check and unknown-check scenarios, including the
