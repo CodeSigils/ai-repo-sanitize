@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -147,11 +148,15 @@ func Rewrite(p Plan) (Report, error) {
 	if err != nil {
 		return r, err
 	}
-	refsOutput, err := git(work, "for-each-ref", "--format=%(refname)")
+	beforeRefs, err := refFingerprint(work)
 	if err != nil {
 		return r, err
 	}
-	refs := strings.Fields(string(refsOutput))
+	refs := make([]string, 0, len(beforeRefs))
+	for ref := range beforeRefs {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
 	for _, ref := range refs {
 		if strings.HasPrefix(ref, "refs/replace/") {
 			return r, fmt.Errorf("replacement refs are present; refusing rewrite")
@@ -159,6 +164,10 @@ func Rewrite(p Plan) (Report, error) {
 	}
 	if len(refs) == 0 {
 		return r, fmt.Errorf("no refs to rewrite")
+	}
+	allowed := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		allowed[ref] = struct{}{}
 	}
 	args := []string{"--force", "--replace-refs", "update-no-add", "--message-callback=" + callback, "--refs"}
 	args = append(args, refs...)
@@ -168,6 +177,13 @@ func Rewrite(p Plan) (Report, error) {
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return r, fmt.Errorf("git filter-repo failed: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	afterRefs, err := refFingerprint(work)
+	if err != nil {
+		return r, err
+	}
+	if changes := unexpectedRefChanges(beforeRefs, afterRefs, allowed); len(changes) > 0 {
+		return r, fmt.Errorf("unexpected ref changes detected during rewrite: %s", strings.Join(changes, "; "))
 	}
 	r.After, err = tree(work, p.Branch)
 	if err != nil || r.Before != r.After {
@@ -238,6 +254,71 @@ func Rewrite(p Plan) (Report, error) {
 		}
 	}
 	return r, nil
+}
+
+type refInfo struct{ oid, symref string }
+
+func refFingerprint(dir string) (map[string]refInfo, error) {
+	out, err := git(dir, "--no-replace-objects", "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)")
+	if err != nil {
+		return nil, err
+	}
+	refs := map[string]refInfo{}
+	trimmed := strings.TrimRight(string(out), "\n")
+	if trimmed == "" {
+		return refs, nil
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		parts := strings.SplitN(line, "\x00", 3)
+		if len(parts) != 3 || parts[0] == "" {
+			return nil, fmt.Errorf("malformed ref fingerprint line: %q", line)
+		}
+		refs[parts[0]] = refInfo{oid: parts[1], symref: parts[2]}
+	}
+	return refs, nil
+}
+
+func unexpectedRefChanges(before, after map[string]refInfo, allowed map[string]struct{}) []string {
+	changes := []string{}
+	for name, b := range before {
+		a, ok := after[name]
+		if !ok {
+			changes = append(changes, "deleted "+name)
+			continue
+		}
+		if _, planned := allowed[name]; planned {
+			continue
+		}
+		if a != b {
+			changes = append(changes, "changed "+name)
+		}
+	}
+	for name := range after {
+		if _, ok := before[name]; !ok {
+			changes = append(changes, "added "+name)
+		}
+	}
+	seen := map[string]struct{}{}
+	for _, c := range changes {
+		seen[c] = struct{}{}
+	}
+	for name := range after {
+		if strings.HasPrefix(name, "refs/replace/") {
+			msg := "replacement ref present: " + name
+			if _, ok := seen[msg]; ok {
+				continue
+			}
+			if _, ok := seen["added "+name]; ok {
+				continue
+			}
+			if _, ok := seen["changed "+name]; ok {
+				continue
+			}
+			changes = append(changes, msg)
+		}
+	}
+	sort.Strings(changes)
+	return changes
 }
 
 var githubName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)

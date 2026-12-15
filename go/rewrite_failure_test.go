@@ -41,6 +41,41 @@ func TestRewriteRejectsReplacementRefIntroducedBeforeFilter(t *testing.T) {
 	}
 }
 
+func TestRewriteRejectsBenignRefAddedDuringFilter(t *testing.T) {
+	filter, err := exec.LookPath("git-filter-repo")
+	if err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	root, work, remote := leaseFixture(t)
+	before := runGit(t, work, "rev-parse", "HEAD")
+	tree := runGit(t, work, "rev-parse", "HEAD^{tree}")
+	benign := runGit(t, work, "commit-tree", tree, "-m", "late benign")
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\ngit update-ref refs/heads/benign-injected \"$TEST_BENIGN\" || exit $?\nexec \"$TEST_FILTER\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(fake, "git-filter-repo"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_FILTER", filter)
+	t.Setenv("TEST_BENIGN", benign)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: filepath.Join(root, "backup.git"), Push: true})
+	if err == nil || report.Pushed {
+		t.Fatalf("expected refusal: report=%+v err=%v", report, err)
+	}
+	if !strings.Contains(err.Error(), "unexpected ref changes detected during rewrite") {
+		t.Fatalf("expected ref-delta refusal, got: %v", err)
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+		t.Fatal("remote history changed")
+	}
+	if got := runGit(t, work, "rev-parse", "--verify", "refs/heads/benign-injected"); got != benign {
+		t.Fatal("injected benign ref was lost")
+	}
+}
+
 func TestRewriteRejectsDirtyWorkTreeBeforeBackup(t *testing.T) {
 	for _, scenario := range []string{"unstaged", "staged", "untracked"} {
 		t.Run(scenario, func(t *testing.T) {
