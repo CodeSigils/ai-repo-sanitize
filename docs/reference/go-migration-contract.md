@@ -78,13 +78,16 @@ unreachable HTTP 404 failure case (`--root`; Python `--root` added for fixture
 targeting, defaulting to the script repository as before). Network error
 messages and full extraction and redirect parity have not been established. None of the Go ports replaces a
 hook or workflow command. An experimental pull-request readiness checker at
-`go/cmd/check-pr-readiness` has differential tests with a fake GitHub CLI for
-passing, blocked, missing-check and unknown-check scenarios, including the
-approval option. CLI error text, malformed metadata, quoting and live GitHub
-behavior need further comparison. An experimental pull-request hygiene
-checker at `go/cmd/check-pr-hygiene` compares fake-CLI output and summaries
-with Python, including stale findings and the 1,000-pull refusal. Timestamp,
-error and live GitHub behavior need broader comparison. An experimental
+`go/cmd/check-pr-readiness` has differential tests with a fake GitHub CLI
+(`go/cmd/check-pr-readiness/main_test.go`) for passing, blocked, missing-check
+and unknown-check scenarios, including the approval option and an incomplete
+metadata payload. CLI error text, other malformed metadata shapes, quoting and
+live GitHub behavior need further comparison.
+An experimental pull-request hygiene checker at `go/cmd/check-pr-hygiene`
+compares fake-CLI output and summaries with Python
+(`go/cmd/check-pr-hygiene/main_test.go`), including stale findings and the
+1,000-pull refusal. Timestamp, error and live GitHub behavior need broader
+comparison. An experimental
 documentation validator at `go/cmd/validate-docs` has a Go differential test
 (`go/validate_docs_port_test.go`) comparing Python and Go on disposable fixture
 roots for clean, broken-link and stale-review cases (`--root`/`--today`).

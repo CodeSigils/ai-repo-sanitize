@@ -27,6 +27,7 @@ func TestDifferentialWithFakeGH(t *testing.T) {
 		`{"url":"https://example.invalid/1","isDraft":true,"baseRefName":"other","mergeStateStatus":"DIRTY","reviewDecision":null,"statusCheckRollup":[{"__typename":"StatusContext","context":"build","state":"PENDING"}]}`,
 		`{"url":"https://example.invalid/1","isDraft":false,"baseRefName":"master","mergeStateStatus":"CLEAN","reviewDecision":null,"statusCheckRollup":[]}`,
 		`{"url":"https://example.invalid/1","isDraft":false,"baseRefName":"master","mergeStateStatus":"CLEAN","reviewDecision":null,"statusCheckRollup":[{"__typename":"Unknown"}]}`,
+		`{"url":"https://example.invalid/1","isDraft":false}`,
 	} {
 		invoke := func(name string, args ...string) ([]byte, []byte, int) {
 			t.Helper()
