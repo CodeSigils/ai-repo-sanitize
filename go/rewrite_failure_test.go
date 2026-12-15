@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -502,5 +503,80 @@ func TestRewriteRejectsSHA256Repository(t *testing.T) {
 	report, err := Rewrite(Plan{Work: work, Branch: "master"})
 	if err == nil || !strings.Contains(err.Error(), "unsupported repository object format") || !strings.Contains(err.Error(), "sha256") || report.Pushed {
 		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}
+
+func TestRewritePushFailureRecordsPublishStartedMarker(t *testing.T) {
+	filter, err := exec.LookPath("git-filter-repo")
+	if err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, work, remote := leaseFixture(t)
+	before := runGit(t, work, "rev-parse", "HEAD")
+
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	gitWrapper := "#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = \"push\" ]; then echo \"simulated push failure\" >&2; exit 23; fi; done\nexec \"$TEST_REAL_GIT\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(fake, "git"), []byte(gitWrapper), 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Keep git-filter-repo available (it may resolve via PATH as its own command).
+	// Rewrite invokes git-filter-repo directly by name, so no wrapper needed.
+	_ = filter
+
+	backup := filepath.Join(root, "backup.git")
+	t.Setenv("TEST_REAL_GIT", realGit)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+	if err == nil || report.Pushed {
+		t.Fatalf("expected push failure: report=%+v err=%v", report, err)
+	}
+	if !strings.Contains(err.Error(), "simulated push failure") && !strings.Contains(err.Error(), "git push") {
+		t.Fatalf("expected push failure error, got: %v", err)
+	}
+
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+		t.Fatal("remote history changed")
+	}
+	backupTip := runGit(t, root, "--git-dir", backup, "rev-parse", "refs/heads/master")
+	if backupTip != before {
+		t.Fatal("backup tip changed")
+	}
+	local := runGit(t, work, "rev-parse", "refs/heads/master")
+	if local == before {
+		t.Fatal("local rewrite did not happen")
+	}
+	log := runGit(t, work, "log", "--format=%B")
+	if strings.Contains(log, "Co-authored-by: Claude") {
+		t.Fatal("Claude trailer still present")
+	}
+
+	statePath := backup + ".rewrite-state.json"
+	data, readErr := os.ReadFile(statePath)
+	if readErr != nil {
+		t.Fatalf("read state marker: %v", readErr)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatalf("parse state marker: %v", err)
+	}
+	if state["phase"] != "publish-started" {
+		t.Fatalf("expected publish-started phase, got: %v", state["phase"])
+	}
+	if state["expected_remote"] != before {
+		t.Fatalf("expected_remote mismatch: %v", state["expected_remote"])
+	}
+	if state["verified_tip"] != local {
+		t.Fatalf("verified_tip mismatch: %v", state["verified_tip"])
+	}
+	if state["before_tree"] != state["after_tree"] {
+		t.Fatalf("expected before_tree == after_tree: %v != %v", state["before_tree"], state["after_tree"])
 	}
 }
