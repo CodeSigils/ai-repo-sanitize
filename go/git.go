@@ -90,6 +90,22 @@ func hasEnvObjectAlternates() bool {
 	return strings.TrimSpace(os.Getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES")) != ""
 }
 
+func hasPartialClone(dir string) bool {
+	checks := [][]string{
+		{"config", "--local", "--get", "extensions.partialclone"},
+		{"config", "--local", "--get-regexp", `^remote\..*\.promisor$`},
+		{"config", "--local", "--get-regexp", `^remote\..*\.partialclonefilter$`},
+	}
+	for _, args := range checks {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.Output()
+		if err == nil && strings.TrimSpace(string(out)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
@@ -115,6 +131,9 @@ func requireRepo(dir string) error {
 	}
 	if alternates {
 		return fmt.Errorf("repository with object alternates is not supported: %s", dir)
+	}
+	if hasPartialClone(dir) {
+		return fmt.Errorf("partial clone / promisor remote is not supported: %s", dir)
 	}
 	return nil
 }

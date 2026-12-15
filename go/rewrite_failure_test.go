@@ -395,3 +395,24 @@ func TestRewriteRejectsEnvObjectAlternates(t *testing.T) {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
 }
+
+func TestRewriteRejectsPartialClone(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	runGit(t, root, "init", "--initial-branch=master", src)
+	runGit(t, src, "config", "user.name", "Tester")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("ok\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, src, "add", "f.txt")
+	runGit(t, src, "commit", "-m", "chore: normal")
+	runGit(t, src, "config", "uploadpack.allowfilter", "true")
+	runGit(t, src, "config", "uploadpack.allowanysha1inwant", "true")
+	partial := filepath.Join(root, "partial")
+	runGit(t, root, "clone", "--filter=blob:none", "--no-checkout", "file://"+src, partial)
+	report, err := Rewrite(Plan{Work: partial, Branch: "master"})
+	if err == nil || !strings.Contains(err.Error(), "partial clone / promisor remote is not supported") || report.Pushed {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}

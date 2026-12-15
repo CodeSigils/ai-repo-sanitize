@@ -97,6 +97,37 @@ def _has_env_object_alternates() -> bool:
     return bool(os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "").strip())
 
 
+def _has_partial_clone(work: Path) -> bool:
+    """Return True when local config indicates a partial clone/promisor remote."""
+    checks = [
+        git_utils.git(
+            work,
+            "config",
+            "--local",
+            "--get",
+            "extensions.partialclone",
+            check=False,
+        ),
+        git_utils.git(
+            work,
+            "config",
+            "--local",
+            "--get-regexp",
+            r"^remote\..*\.promisor$",
+            check=False,
+        ),
+        git_utils.git(
+            work,
+            "config",
+            "--local",
+            "--get-regexp",
+            r"^remote\..*\.partialclonefilter$",
+            check=False,
+        ),
+    ]
+    return any(result.returncode == 0 and result.stdout.strip() for result in checks)
+
+
 def _require_git_repo(work: Path) -> None:
     result = git_utils.git(work, "rev-parse", "--is-inside-work-tree", check=False)
     if result.returncode != 0 or result.stdout.strip() != "true":
@@ -109,6 +140,10 @@ def _require_git_repo(work: Path) -> None:
     if _has_env_object_alternates() or _has_object_alternates(work):
         raise PipelineError(
             f"repository with object alternates is not supported: {work}"
+        )
+    if _has_partial_clone(work):
+        raise PipelineError(
+            f"partial clone / promisor remote is not supported: {work}"
         )
 
 
