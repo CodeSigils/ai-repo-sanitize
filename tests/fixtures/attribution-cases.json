@@ -1,0 +1,14 @@
+[
+  {"name":"plain", "input":"ordinary message\n", "match":false, "clean":"ordinary message\n"},
+  {"name":"human", "input":"subject\n\nCo-authored-by: Human <human@example.invalid>\n", "match":false, "clean":"subject\n\nCo-authored-by: Human <human@example.invalid>\n"},
+  {"name":"agent mixed case", "input":"subject\n\nCo-authored-by: cLaUdE <fixture@example.invalid>\n", "match":true, "clean":"subject\n"},
+  {"name":"agent in email", "input":"subject\nCo-authored-by: Person <codex@example.invalid>\n", "match":true, "clean":"subject\n"},
+  {"name":"branding vertical tab", "input":"subject\n\nGENERATED\u000bWITH tool\n", "match":true, "clean":"subject\n"},
+  {"name":"branding near match", "input":"subject\nAssisted without help\n", "match":false, "clean":"subject\nAssisted without help\n"},
+  {"name":"branding underscore", "input":"subject\nGenerated with_extra\n", "match":false, "clean":"subject\nGenerated with_extra\n"},
+  {"name":"branding punctuation", "input":"subject\nGenerated with: tool\n", "match":true, "clean":"subject\n"},
+  {"name":"crlf", "input":"subject\r\n\r\nCo-authored-by: Cursor\r\n", "match":true, "clean":"subject\r\n"},
+  {"name":"trailing blanks", "input":"subject\n\nCo-authored-by: Devin\n\n\n", "match":true, "clean":"subject\n"},
+  {"name":"all removed", "input":"Assisted with tool\n", "match":true, "clean":""},
+  {"name":"invalid bytes", "input_hex":"fffe0a436f2d617574686f7265642d62793a20636f6465780a", "match":true, "clean_hex":"fffe0a"}
+]

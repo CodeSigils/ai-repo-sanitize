@@ -1,0 +1,275 @@
+package sanitize
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRewriteRejectsReplacementRefIntroducedBeforeFilter(t *testing.T) {
+	filter, err := exec.LookPath("git-filter-repo")
+	if err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	root, work, remote := leaseFixture(t)
+	before := runGit(t, work, "rev-parse", "HEAD")
+	tree := runGit(t, work, "rev-parse", "HEAD^{tree}")
+	replacement := runGit(t, work, "commit-tree", tree, "-m", "replacement", "-m", "Co-authored-by: Claude")
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\ngit update-ref \"refs/replace/$TEST_ORIGINAL\" \"$TEST_REPLACEMENT\" || exit $?\nexec \"$TEST_FILTER\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(fake, "git-filter-repo"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_FILTER", filter)
+	t.Setenv("TEST_ORIGINAL", before)
+	t.Setenv("TEST_REPLACEMENT", replacement)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: filepath.Join(root, "backup.git"), Push: true})
+	if err == nil || report.Pushed {
+		t.Fatalf("expected refusal: report=%+v err=%v", report, err)
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+		t.Fatal("remote history changed")
+	}
+	if got := runGit(t, work, "rev-parse", "--verify", "refs/replace/"+before); got != replacement {
+		t.Fatal("concurrent replacement ref was lost")
+	}
+}
+
+func TestRewriteRejectsDirtyWorkTreeBeforeBackup(t *testing.T) {
+	for _, scenario := range []string{"unstaged", "staged", "untracked"} {
+		t.Run(scenario, func(t *testing.T) {
+			root, work, remote := leaseFixture(t)
+			tracked := filepath.Join(work, "tracked")
+			if err := os.WriteFile(tracked, []byte("original"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, work, "add", "tracked")
+			runGit(t, work, "commit", "-qm", "tracked file")
+			runGit(t, work, "push", "-q", "origin", "master")
+			changed := tracked
+			if scenario == "untracked" {
+				changed = filepath.Join(work, "untracked")
+			}
+			if err := os.WriteFile(changed, []byte("preserve me"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "staged" {
+				runGit(t, work, "add", "tracked")
+			}
+			status := runGit(t, work, "status", "--porcelain=v1", "--untracked-files=normal")
+			before := runGit(t, work, "rev-parse", "HEAD")
+			backup := filepath.Join(root, "backup.git")
+			report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+			if err == nil || !strings.Contains(err.Error(), "staged, unstaged, or untracked") || report.Pushed {
+				t.Fatalf("report=%+v err=%v", report, err)
+			}
+			if _, err := os.Stat(backup); !os.IsNotExist(err) {
+				t.Fatalf("backup should not be created: %v", err)
+			}
+			if got := runGit(t, work, "status", "--porcelain=v1", "--untracked-files=normal"); got != status {
+				t.Fatalf("status changed: %q to %q", status, got)
+			}
+			if data, err := os.ReadFile(changed); err != nil || string(data) != "preserve me" {
+				t.Fatalf("local content changed: %q, %v", data, err)
+			}
+			if got := runGit(t, work, "rev-parse", "HEAD"); got != before {
+				t.Fatal("local history changed")
+			}
+			if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+				t.Fatal("remote history changed")
+			}
+		})
+	}
+}
+
+func TestRewriteRejectsShallowHistoryBeforeBackup(t *testing.T) {
+	root, source, remote := leaseFixture(t)
+	runGit(t, source, "commit", "--allow-empty", "-qm", "second")
+	runGit(t, source, "push", "-q", "origin", "master")
+	before := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master")
+	work := filepath.Join(root, "shallow")
+	runGit(t, root, "clone", "-q", "--depth=1", "file://"+remote, work)
+	if got := runGit(t, work, "rev-parse", "--is-shallow-repository"); got != "true" {
+		t.Fatalf("fixture is not shallow: %s", got)
+	}
+	if _, _, err := Check(work); err != nil {
+		t.Fatalf("read-only scan should still work: %v", err)
+	}
+	backup := filepath.Join(root, "backup.git")
+	for _, push := range []bool{false, true} {
+		report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: "file://" + remote, Backup: backup, Push: push})
+		if err == nil || !strings.Contains(err.Error(), "shallow repository") || report.Pushed {
+			t.Fatalf("push=%v report=%+v err=%v", push, report, err)
+		}
+		if _, err := os.Stat(backup); !os.IsNotExist(err) {
+			t.Fatalf("backup should not be created: %v", err)
+		}
+		if got := runGit(t, work, "rev-parse", "HEAD"); got != before {
+			t.Fatal("local history changed")
+		}
+		if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+			t.Fatal("remote history changed")
+		}
+	}
+}
+
+func TestRewriteBackupFailuresLeaveHistoryUntouched(t *testing.T) {
+	for _, scenario := range []string{"existing destination", "clone failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			root, work, remote := leaseFixture(t)
+			before := runGit(t, work, "rev-parse", "HEAD")
+			backup := filepath.Join(root, "backup.git")
+			marker := filepath.Join(root, "filter-ran")
+			fakeDir := filepath.Join(root, "fakebin")
+			if err := os.Mkdir(fakeDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(fakeDir, "git-filter-repo"), []byte("#!/bin/sh\ntouch \"$SANITIZE_TEST_MARKER\"\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("SANITIZE_TEST_MARKER", marker)
+			t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			source := remote
+			want := "git clone"
+			if scenario == "existing destination" {
+				if err := os.Mkdir(backup, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(backup, "keep"), []byte("preserve"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				want = "backup mirror already exists"
+			} else {
+				source = filepath.Join(root, "missing.git")
+			}
+			report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: source, Backup: backup, Push: true})
+			if err == nil || !strings.Contains(err.Error(), want) || report.Pushed {
+				t.Fatalf("report=%+v err=%v", report, err)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("filter ran or marker stat failed: %v", err)
+			}
+			if got := runGit(t, work, "rev-parse", "HEAD"); got != before {
+				t.Fatal("local history changed")
+			}
+			if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+				t.Fatal("remote history changed")
+			}
+			if scenario == "existing destination" {
+				content, err := os.ReadFile(filepath.Join(backup, "keep"))
+				if err != nil || string(content) != "preserve" {
+					t.Fatalf("existing backup changed: %q, %v", content, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRewriteFailuresDoNotPublish(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{"filter fails", "#!/bin/sh\nexit 17\n", "git filter-repo failed"},
+		{"residual attribution", "#!/bin/sh\nexit 0\n", "attribution still present"},
+		{"tree changed", "#!/bin/sh\nprintf changed > file\ngit add file\ngit -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm changed\n", "tree changed during rewrite"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			remote := filepath.Join(root, "remote.git")
+			runGit(t, root, "init", "-q", "--bare", "--initial-branch=master", remote)
+			runGit(t, root, "clone", "-q", remote, "work")
+			work := filepath.Join(root, "work")
+			runGit(t, work, "config", "user.name", "Fixture")
+			runGit(t, work, "config", "user.email", "fixture@example.invalid")
+			if err := os.WriteFile(filepath.Join(work, "file"), []byte("original"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, work, "add", "file")
+			runGit(t, work, "commit", "-qm", "initial", "-m", "Co-authored-by: Claude")
+			runGit(t, work, "push", "-q", "-u", "origin", "master")
+			before := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master")
+			fakeDir := filepath.Join(root, "fakebin")
+			if err := os.Mkdir(fakeDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(fakeDir, "git-filter-repo"), []byte(c.script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			backup := filepath.Join(root, "backup.git")
+			report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got report=%+v error=%v, expected %q", report, err, c.want)
+			}
+			if report.Pushed {
+				t.Fatal("reported a push after a failed safety gate")
+			}
+			if after := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); after != before {
+				t.Fatal("remote history changed")
+			}
+			if _, err := os.Stat(backup); err != nil {
+				t.Fatalf("backup missing: %v", err)
+			}
+		})
+	}
+}
+
+func TestRewriteRejectsChangedSideBranchTree(t *testing.T) {
+	root, work, remote := leaseFixture(t)
+	if err := os.WriteFile(filepath.Join(work, "file"), []byte("master\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, work, "add", "file")
+	runGit(t, work, "commit", "-qm", "master content")
+	runGit(t, work, "push", "-q", "origin", "master")
+	runGit(t, work, "switch", "-qc", "side")
+	runGit(t, work, "commit", "--allow-empty", "-qm", "side commit")
+	runGit(t, work, "push", "-q", "origin", "side")
+	runGit(t, work, "switch", "-q", "master")
+	masterBefore := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master")
+	sideBefore := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/side")
+	fakeDir := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fakeDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\ngit switch -q side || exit $?\nprintf changed > file\ngit add file || exit $?\ngit -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm altered || exit $?\ngit switch -q master\n"
+	if err := os.WriteFile(filepath.Join(fakeDir, "git-filter-repo"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: filepath.Join(root, "backup.git"), Push: true})
+	if err == nil || !strings.Contains(err.Error(), "tree changed for branch refs/heads/side") {
+		t.Fatalf("report=%+v error=%v", report, err)
+	}
+	if report.Pushed {
+		t.Fatal("reported a push after side branch changed")
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != masterBefore {
+		t.Fatal("remote master changed")
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/side"); got != sideBefore {
+		t.Fatal("remote side changed")
+	}
+}
+
+func TestVerifyBranchTreesRejectsDeletedBranch(t *testing.T) {
+	_, work, _ := leaseFixture(t)
+	runGit(t, work, "branch", "side")
+	before, err := branchTrees(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, work, "branch", "-D", "side")
+	if err := verifyBranchTrees(work, before); err == nil || !strings.Contains(err.Error(), "branch refs/heads/side missing") {
+		t.Fatalf("expected missing branch failure: %v", err)
+	}
+}

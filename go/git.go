@@ -1,0 +1,265 @@
+package sanitize
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"io"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+type Commit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+func git(dir string, args ...string) ([]byte, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+func requireRepo(dir string) error {
+	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		return fmt.Errorf("not a git repository: %s", dir)
+	}
+	return nil
+}
+
+func checkedCommitIDs(dir string) ([]byte, error) {
+	replacements, err := git(dir, "--no-replace-objects", "for-each-ref", "--format=%(refname)", "refs/replace/")
+	if err != nil {
+		return nil, fmt.Errorf("could not inspect Git replacement refs: %w", err)
+	}
+	if len(bytes.TrimSpace(replacements)) != 0 {
+		return nil, fmt.Errorf("replacement refs are present; refusing scan")
+	}
+	ids, err := git(dir, "--no-replace-objects", "rev-list", "--all")
+	if err != nil {
+		return nil, err
+	}
+	commits := strings.Fields(string(ids))
+	if len(commits) == 0 {
+		return nil, fmt.Errorf("no reachable commits to scan")
+	}
+	cmd := exec.Command("git", "--no-replace-objects", "-C", dir, "cat-file", "--batch")
+	cmd.Stdin = bytes.NewReader(ids)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(pipe)
+	var scanErr error
+	for _, sha := range commits {
+		header, err := reader.ReadString('\n')
+		if err != nil {
+			scanErr = fmt.Errorf("read commit header: %w", err)
+			break
+		}
+		fields := strings.Fields(header)
+		if len(fields) != 3 || fields[0] != sha || fields[1] != "commit" {
+			scanErr = fmt.Errorf("unexpected git cat-file response for %s", sha)
+			break
+		}
+		size, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil || size < 0 {
+			scanErr = fmt.Errorf("invalid commit size for %s", sha)
+			break
+		}
+		buffer := make([]byte, 32*1024)
+		for size > 0 {
+			n := int64(len(buffer))
+			if size < n {
+				n = size
+			}
+			if _, err := io.ReadFull(reader, buffer[:n]); err != nil {
+				scanErr = fmt.Errorf("read commit %s: %w", sha, err)
+				break
+			}
+			if bytes.IndexByte(buffer[:n], 0) >= 0 {
+				scanErr = fmt.Errorf("commit %s contains NUL bytes; refusing incomplete scan", sha)
+				break
+			}
+			size -= n
+		}
+		if scanErr != nil {
+			break
+		}
+		separator, err := reader.ReadByte()
+		if err != nil || separator != '\n' {
+			scanErr = fmt.Errorf("invalid git cat-file separator for %s", sha)
+			break
+		}
+	}
+	if scanErr != nil {
+		pipe.Close()
+	}
+	waitErr := cmd.Wait()
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	if waitErr != nil {
+		return nil, fmt.Errorf("git cat-file: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	return ids, nil
+}
+
+func Check(dir string) (int, []Commit, error) {
+	return check(dir, "")
+}
+
+func check(dir, requiredCommit string) (int, []Commit, error) {
+	if err := requireRepo(dir); err != nil {
+		return 0, nil, err
+	}
+	ids, err := checkedCommitIDs(dir)
+	if err != nil {
+		return 0, nil, err
+	}
+	if requiredCommit != "" {
+		found := false
+		for _, sha := range strings.Fields(string(ids)) {
+			if sha == requiredCommit {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return 0, nil, fmt.Errorf("verified branch tip is absent from scan snapshot; refusing to continue")
+		}
+	}
+	cmd := exec.Command("git", "--no-replace-objects", "-C", dir, "log", "--no-walk=unsorted", "--stdin", "--format=%H%x00%B%x00")
+	cmd.Stdin = bytes.NewReader(ids)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return 0, nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return 0, nil, err
+	}
+	reader := bufio.NewReader(pipe)
+	commits := []Commit{}
+	count := 0
+	var readErr error
+	for {
+		sha, err := reader.ReadBytes(0)
+		if err == io.EOF && len(bytes.TrimSpace(sha)) == 0 {
+			break
+		}
+		if err != nil {
+			readErr = err
+			break
+		}
+		message, err := reader.ReadBytes(0)
+		if err != nil {
+			readErr = err
+			break
+		}
+		sha = bytes.TrimSpace(sha[:len(sha)-1])
+		message = message[:len(message)-1]
+		count++
+		if hasAttribution(message) {
+			subject := message
+			if i := bytes.IndexAny(subject, "\r\n"); i >= 0 {
+				subject = subject[:i]
+			}
+			commits = append(commits, Commit{string(sha), string([]rune(string(subject)))})
+		}
+	}
+	if readErr != nil {
+		_ = pipe.Close()
+	}
+	if err := cmd.Wait(); err != nil {
+		return 0, nil, fmt.Errorf("git log: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	if readErr != nil {
+		return 0, nil, readErr
+	}
+	return count, commits, nil
+}
+
+func Preview(dir string) ([]Commit, error) {
+	if err := requireRepo(dir); err != nil {
+		return nil, err
+	}
+	ids, err := checkedCommitIDs(dir)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("git", "--no-replace-objects", "-C", dir, "log", "--no-walk=unsorted", "--stdin", "--format=%H %s", "-i", "-E", "--grep="+gitPattern)
+	cmd.Stdin = bytes.NewReader(ids)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git log: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	if !utf8.Valid(out) {
+		return nil, fmt.Errorf("git log preview contains invalid UTF-8")
+	}
+	commits := []Commit{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		sha, subject, _ := strings.Cut(line, " ")
+		commits = append(commits, Commit{sha, subject})
+	}
+	return commits, nil
+}
+
+func tree(dir, branch string) (string, error) {
+	out, err := git(dir, "rev-parse", "-q", "--verify", "refs/heads/"+branch+"^{tree}")
+	return strings.TrimSpace(string(out)), err
+}
+
+func branchTrees(dir string) (map[string]string, error) {
+	out, err := git(dir, "for-each-ref", "--format=%(refname)", "refs/heads/")
+	if err != nil {
+		return nil, err
+	}
+	trees := make(map[string]string)
+	for _, ref := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if ref == "" {
+			continue
+		}
+		value, err := git(dir, "rev-parse", "--verify", ref+"^{tree}")
+		if err != nil {
+			return nil, fmt.Errorf("read tree for %s: %w", ref, err)
+		}
+		trees[ref] = strings.TrimSpace(string(value))
+	}
+	return trees, nil
+}
+
+func verifyBranchTrees(dir string, before map[string]string) error {
+	for ref, expected := range before {
+		value, err := git(dir, "rev-parse", "--verify", ref+"^{tree}")
+		if err != nil {
+			return fmt.Errorf("branch %s missing after rewrite: %w", ref, err)
+		}
+		if actual := strings.TrimSpace(string(value)); actual != expected {
+			return fmt.Errorf("tree changed for branch %s during rewrite (%s -> %s); refusing to continue", ref, expected, actual)
+		}
+	}
+	return nil
+}
+
+func absolute(path string) (string, error) { return filepath.Abs(path) }
