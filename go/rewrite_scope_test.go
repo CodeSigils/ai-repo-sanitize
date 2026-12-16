@@ -9,7 +9,7 @@ func TestAnalyzeRewriteScope(t *testing.T) {
 	runGit(t, dir, "config", "user.email", "t@example.com")
 	runGit(t, dir, "commit", "--allow-empty", "-m", "root")
 	runGit(t, dir, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
-	r, err := analyzeRewriteScope(dir)
+	r, err := AnalyzeRewriteScope(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestAnalyzeRewriteScopeReportsUnsupportedRefs(t *testing.T) {
 	runGit(t, dir, "config", "user.email", "t@example.com")
 	runGit(t, dir, "commit", "--allow-empty", "-m", "root")
 	runGit(t, dir, "tag", "v1")
-	r, err := analyzeRewriteScope(dir)
+	r, err := AnalyzeRewriteScope(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

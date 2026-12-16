@@ -8,7 +8,7 @@ type RewriteScopeReport struct {
 	CandidateMessages int
 }
 
-func analyzeRewriteScope(dir string) (RewriteScopeReport, error) {
+func AnalyzeRewriteScope(dir string) (RewriteScopeReport, error) {
 	if err := requireRepo(dir); err != nil {
 		return RewriteScopeReport{}, err
 	}

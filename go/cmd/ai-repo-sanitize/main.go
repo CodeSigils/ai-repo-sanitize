@@ -45,12 +45,12 @@ func runWithOutput(args []string, writer io.Writer) (result int) {
 		return 0
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "usage: ai-repo-sanitize [--version] [--help] {check|preview|rewrite} [options]")
-		fmt.Fprintln(out, "commands: check, preview, rewrite")
+		fmt.Fprintln(out, "usage: ai-repo-sanitize [--version] [--help] {check|preview|scope|rewrite} [options]")
+		fmt.Fprintln(out, "commands: check, preview, scope, rewrite")
 		return 0
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: ai-repo-sanitize {check|preview|rewrite} [options]")
+		fmt.Fprintln(os.Stderr, "usage: ai-repo-sanitize {check|preview|scope|rewrite} [options]")
 		return 2
 	}
 	mode := args[0]
@@ -61,7 +61,7 @@ func runWithOutput(args []string, writer io.Writer) (result int) {
 	branch, remote, backup := "master", "", ""
 	push, nudge := false, false
 	switch mode {
-	case "check", "preview":
+	case "check", "preview", "scope":
 		flags.StringVar(&format, "format", "text", "text or json")
 	case "rewrite":
 		flags.StringVar(&branch, "branch", "master", "branch to rewrite")
@@ -101,6 +101,42 @@ func runWithOutput(args []string, writer io.Writer) (result int) {
 			printCommits(out, commits)
 		}
 		if len(commits) != 0 {
+			return 1
+		}
+		return 0
+	case "scope":
+		r, err := sanitize.AnalyzeRewriteScope(*path)
+		if err != nil {
+			return failed(err)
+		}
+		if format == "json" {
+			if err := json.NewEncoder(out).Encode(map[string]any{
+				"command":            "scope",
+				"schema_version":     1,
+				"reachable_commits":  r.ReachableCommits,
+				"candidate_messages": r.CandidateMessages,
+				"ref_scope": map[string]any{
+					"branches":        r.RefScope.Branches,
+					"tags":            r.RefScope.Tags,
+					"remotes":         r.RefScope.Remotes,
+					"notes":           r.RefScope.Notes,
+					"replace":         r.RefScope.Replace,
+					"symbolic":        r.RefScope.Symbolic,
+					"other":           r.RefScope.Other,
+					"has_unsupported": r.RefScope.HasUnsupported,
+				},
+			}); err != nil {
+				if out.err == nil {
+					out.err = err
+				}
+				return 1
+			}
+		} else {
+			fmt.Fprintf(out, "reachable commits: %d\n", r.ReachableCommits)
+			fmt.Fprintf(out, "candidate messages: %d\n", r.CandidateMessages)
+			fmt.Fprintf(out, "ref scope: %s\n", r.String())
+		}
+		if r.RefScope.HasUnsupported {
 			return 1
 		}
 		return 0
