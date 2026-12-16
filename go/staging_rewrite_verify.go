@@ -72,6 +72,25 @@ func verifyStagingRewriteResult(sourceDir, stagingDir string, result StagingRewr
 	if err != nil {
 		return fmt.Errorf("read staging commits: %w", err)
 	}
+	// Batch-read source originals referenced by reachable rewritten commits.
+	sourceNeed := []string{}
+	sourceSeen := map[string]bool{}
+	for _, sha := range reachableSHAs {
+		for _, origSHA := range newToOlds[sha] {
+			if !sourceSeen[origSHA] {
+				sourceSeen[origSHA] = true
+				sourceNeed = append(sourceNeed, origSHA)
+			}
+		}
+	}
+	sourceObjs, err := readCommitObjectsBatch(sourceDir, sourceNeed)
+	if err != nil {
+		return fmt.Errorf("read source commits: %w", err)
+	}
+	sourceBySHA := map[string]CommitObject{}
+	for i, sha := range sourceNeed {
+		sourceBySHA[sha] = sourceObjs[i]
+	}
 	seen := map[string]bool{}
 	for i, sha := range reachableSHAs {
 		seen[sha] = true
@@ -88,9 +107,9 @@ func verifyStagingRewriteResult(sourceDir, stagingDir string, result StagingRewr
 			if mapped != sha {
 				return fmt.Errorf("staging commit %s does not match mapped SHA %s for original %s", sha, mapped, origSHA)
 			}
-			srcObj, err := readCommitObject(sourceDir, origSHA)
-			if err != nil {
-				return fmt.Errorf("read source commit %s: %w", origSHA, err)
+			srcObj, ok := sourceBySHA[origSHA]
+			if !ok {
+				return fmt.Errorf("read source commit %s: missing from batch read", origSHA)
 			}
 			wantMsg := stripAttribution(srcObj.Message)
 			if !bytes.Equal(obj.Message, wantMsg) {
