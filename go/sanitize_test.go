@@ -53,6 +53,9 @@ func TestSharedAttributionFixtures(t *testing.T) {
 			if !bytes.Equal(out, clean) {
 				t.Errorf("callback=%q want %q", out, clean)
 			}
+			if got := stripAttribution(message); !bytes.Equal(got, clean) {
+				t.Errorf("stripAttribution=%q want %q", got, clean)
+			}
 		})
 	}
 }
@@ -72,6 +75,31 @@ func TestMatchingAgreesWithPythonOracle(t *testing.T) {
 		want := strings.TrimSpace(string(out)) == "1"
 		if got := hasAttribution(message); got != want {
 			t.Errorf("%q: go=%v python=%v", message, got, want)
+		}
+	}
+}
+
+func TestStripAttributionMatchesPythonOracle(t *testing.T) {
+	cases := [][]byte{
+		[]byte(""),
+		[]byte("subject\n"),
+		[]byte("subject\n\nCo-authored-by: Claude <noreply@anthropic.com>\n"),
+		[]byte("subject\r\n\r\nCo-authored-by: Cursor\r\n"),
+		[]byte("subject\n\nCo-authored-by: Human <human@example.invalid>\n"),
+		[]byte("subject\n\nGenerated with tool\n\n\n"),
+		[]byte("Assisted with tool\n"),
+		[]byte("subject\n\xff\xfe Co-authored-by: codex\n"),
+		[]byte("Co-authored-by: sisyphus-dev-ai <sisyphus-dev-ai@users.noreply.github.com>\n"),
+		[]byte("docs: note\n\nCo-authored-by: Sisyphus <clio-agent@sisyphuslabs.ai>\n"),
+	}
+	for _, message := range cases {
+		cmd := exec.Command("python3", "-c", "import sys; sys.path.insert(0, '../src'); from ai_repo_sanitize.patterns import strip_attribution; sys.stdout.buffer.write(strip_attribution(bytes.fromhex(sys.argv[1])))", hex.EncodeToString(message))
+		want, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("python oracle: %v", err)
+		}
+		if got := stripAttribution(message); !bytes.Equal(got, want) {
+			t.Errorf("message=%q\n got=%q\nwant=%q", message, got, want)
 		}
 	}
 }

@@ -29,6 +29,34 @@ func hasAttribution(message []byte) bool {
 	return false
 }
 
+// stripAttribution removes attribution lines from message and trims trailing
+// blank lines, matching Python strip_attribution semantics (experimental,
+// non-wired; used for differential parity evidence only).
+func stripAttribution(message []byte) []byte {
+	lower := bytes.Clone(message)
+	for i, c := range lower {
+		if c >= 'A' && c <= 'Z' {
+			lower[i] = c + ('a' - 'A')
+		}
+	}
+	lines := bytes.Split(message, []byte{'\n'})
+	lowerLines := bytes.Split(lower, []byte{'\n'})
+	kept := make([][]byte, 0, len(lines))
+	for i, line := range lowerLines {
+		if !attribution.Match(line) {
+			kept = append(kept, lines[i])
+		}
+	}
+	for len(kept) > 0 && len(bytes.TrimSpace(kept[len(kept)-1])) == 0 {
+		kept = kept[:len(kept)-1]
+	}
+	if len(kept) == 0 {
+		return []byte{}
+	}
+	out := bytes.Join(kept, []byte{'\n'})
+	return append(out, '\n')
+}
+
 const callback = `import re
 _PATTERN = re.compile(br'` + pythonPattern + `')
 kept = [line for line in message.split(b"\n") if not _PATTERN.search(line)]
