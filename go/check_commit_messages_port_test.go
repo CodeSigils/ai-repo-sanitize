@@ -224,4 +224,18 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("bad-revision-range-read-error", func(t *testing.T) {
+		root := initCommitRepo(t)
+		pyExit, pyOut := runCommitMessages(t, root, pyEnv, python, script, "--base", "NOPE", "--head", "HEAD")
+		goExit, goOut := runCommitMessages(t, root, nil, bin, "--base", "NOPE", "--head", "HEAD")
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		for _, needle := range []string{"could not read messages", "unknown revision"} {
+			if !strings.Contains(strings.ToLower(pyOut), needle) || !strings.Contains(strings.ToLower(goOut), needle) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", needle, pyOut, goOut)
+			}
+		}
+	})
 }
