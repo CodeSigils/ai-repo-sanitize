@@ -59,5 +59,21 @@ design, a production cutover, or a release.
   Profile the observed bottleneck; retain the same safety and failure behavior
   and remeasure after the change.
 
+For Go changes, run these checks from the repository root after setting up the
+locked Python development environment required by the differential tests:
+
+```sh
+gofmt -l go
+PATH="$PWD/.venv/bin:$PATH" go -C go test -race ./...
+go -C go vet ./...
+```
+
+`gofmt -l go` must print no paths. The `go test` command compiles and
+type-checks the Go packages and test code selected for the current platform,
+then runs the tests with the race detector. `go vet` adds its static checks; it
+is not a separate type checker. These commands do not establish coverage for
+other platforms or unexecuted paths. The linked CI workflow remains the source
+of truth for its configured job.
+
 Primary Go guidance and this repository's interpretation are recorded in
 [RESEARCH.md](../../RESEARCH.md).
