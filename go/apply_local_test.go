@@ -551,7 +551,7 @@ func TestPlanLocalBranchApplyPreflightIsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pre, err := PlanLocalBranchApplyPreflight(src, staging, results, before)
+	pre, err := planLocalBranchApplyPreflight(src, staging, results, before)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +602,7 @@ func TestPlanLocalBranchApplyPreflightFailsClosedOnIncompleteResults(t *testing.
 			onlyMaster = append(onlyMaster, r)
 		}
 	}
-	_, err = PlanLocalBranchApplyPreflight(src, staging, onlyMaster, before)
+	_, err = planLocalBranchApplyPreflight(src, staging, onlyMaster, before)
 	if err == nil || !strings.Contains(err.Error(), "do not match snapshot branch scope") {
 		t.Fatalf("expected scope mismatch, got: %v", err)
 	}
@@ -626,7 +626,7 @@ func TestPlanLocalBranchApplyPreflightFailsClosedOnRefDrift(t *testing.T) {
 	}
 	// Simulate concurrent ref movement after snapshot.
 	runGit(t, src, "commit", "--allow-empty", "-m", "moved")
-	_, err = PlanLocalBranchApplyPreflight(src, staging, results, before)
+	_, err = planLocalBranchApplyPreflight(src, staging, results, before)
 	if err == nil || !strings.Contains(err.Error(), "snapshot mismatch") {
 		t.Fatalf("expected snapshot mismatch, got: %v", err)
 	}

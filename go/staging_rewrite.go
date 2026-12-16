@@ -2,9 +2,34 @@ package sanitize
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
+
+// Staging needs objects and refs, not a checkout. An empty template and an
+// explicit hooks override prevent inherited hooks and checkout filters running.
+func cloneForStaging(sourceDir, stagingDir string) error {
+	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return err
+	}
+	templateDir, err := os.MkdirTemp("", "ai-repo-sanitize-template-*")
+	if err != nil {
+		return fmt.Errorf("create staging template: %w", err)
+	}
+	defer os.RemoveAll(templateDir)
+	cmd := exec.Command("git", "-c", "core.hooksPath="+os.DevNull, "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--template="+templateDir, "--", sourceDir, stagingDir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git clone staging: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func updateStagingRef(stagingDir string, args ...string) error {
+	_, err := git(stagingDir, append([]string{"-c", "core.hooksPath=" + os.DevNull, "update-ref"}, args...)...)
+	return err
+}
 
 // StagingRewriteResult is experimental, non-wired evidence from an isolated
 // staging-clone rewrite. It does not represent a source-repo rewrite or publish.
@@ -21,6 +46,9 @@ type StagingRewriteResult struct {
 // staging clone. It never updates source refs and never pushes.
 func rewriteBranchInStagingClone(sourceDir, stagingDir, branch string) (StagingRewriteResult, error) {
 	res := StagingRewriteResult{Branch: branch}
+	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return res, err
+	}
 	if strings.TrimSpace(branch) == "" {
 		return res, fmt.Errorf("branch name is required")
 	}
@@ -36,10 +64,8 @@ func rewriteBranchInStagingClone(sourceDir, stagingDir, branch string) (StagingR
 
 	// Create isolated disposable staging clone (local only). No hardlinks keeps
 	// staging objects independent for this experiment.
-	cmd := exec.Command("git", "clone", "--quiet", "--no-hardlinks", "--", sourceDir, stagingDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return res, fmt.Errorf("git clone staging: %w: %s", err, strings.TrimSpace(string(out)))
+	if err := cloneForStaging(sourceDir, stagingDir); err != nil {
+		return res, err
 	}
 
 	entries, oldToNew, err := planRewriteMap(sourceDir, stagingDir)
@@ -65,7 +91,7 @@ func rewriteBranchInStagingClone(sourceDir, stagingDir, branch string) (StagingR
 
 	if newTip != res.OldTip {
 		// Update only the staging-local branch ref with expected-old-value guard.
-		if _, err := git(stagingDir, "update-ref", "refs/heads/"+branch, newTip, res.OldTip); err != nil {
+		if err := updateStagingRef(stagingDir, "refs/heads/"+branch, newTip, res.OldTip); err != nil {
 			return res, fmt.Errorf("update staging ref %q: %w", branch, err)
 		}
 	}
@@ -77,6 +103,9 @@ func rewriteBranchInStagingClone(sourceDir, stagingDir, branch string) (StagingR
 // unsupported/non-branch refs are present (tags/notes/remotes/custom/replace).
 // It never updates source refs and never pushes.
 func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRewriteResult, error) {
+	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return nil, err
+	}
 	if err := requireRepo(sourceDir); err != nil {
 		return nil, err
 	}
@@ -93,10 +122,8 @@ func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRe
 		return nil, fmt.Errorf("no local branch refs found")
 	}
 
-	cmd := exec.Command("git", "clone", "--quiet", "--no-hardlinks", "--", sourceDir, stagingDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("git clone staging: %w: %s", err, strings.TrimSpace(string(out)))
+	if err := cloneForStaging(sourceDir, stagingDir); err != nil {
+		return nil, err
 	}
 	// Clone creates local branch only for checked-out HEAD; ensure all source
 	// local branches exist in staging at their source tips before planning/update.
@@ -106,7 +133,7 @@ func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRe
 			return nil, fmt.Errorf("source branch %q: %w", strings.TrimPrefix(ref, "refs/heads/"), err)
 		}
 		oldTip := strings.TrimSpace(string(oldTipOut))
-		if _, err := git(stagingDir, "update-ref", ref, oldTip); err != nil {
+		if err := updateStagingRef(stagingDir, ref, oldTip); err != nil {
 			return nil, fmt.Errorf("prepare staging ref %q: %w", ref, err)
 		}
 	}
@@ -152,7 +179,7 @@ func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRe
 			return nil, fmt.Errorf("staging branch %q moved: expected %s got %s", branch, res.OldTip, stagingTip)
 		}
 		if newTip != res.OldTip {
-			if _, err := git(stagingDir, "update-ref", ref, newTip, res.OldTip); err != nil {
+			if err := updateStagingRef(stagingDir, ref, newTip, res.OldTip); err != nil {
 				return nil, fmt.Errorf("update staging ref %q: %w", branch, err)
 			}
 		}

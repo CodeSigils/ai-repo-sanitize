@@ -3,6 +3,7 @@ package sanitize
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -54,10 +55,53 @@ func sameGitObjectStore(sourceDir, stagingDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return src == dst, nil
+	if src == dst {
+		return true, nil
+	}
+	objectDir := func(dir string) (os.FileInfo, error) {
+		out, err := git(dir, "rev-parse", "--git-path", "objects")
+		if err != nil {
+			return nil, fmt.Errorf("determine object directory: %w", err)
+		}
+		path := strings.TrimSpace(string(out))
+		if path == "" {
+			return nil, fmt.Errorf("empty object directory")
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, path)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("stat object directory: %w", err)
+		}
+		return info, nil
+	}
+	srcObjects, err := objectDir(sourceDir)
+	if err != nil {
+		return false, err
+	}
+	dstObjects, err := objectDir(stagingDir)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(srcObjects, dstObjects), nil
+}
+
+// Repository-routing overrides can make a staging command access the source
+// object store or refs even when the two Git common directories differ.
+func requireIsolatedStagingEnvironment() error {
+	for _, name := range []string{"GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("unsupported Git environment override for staging: %s", name)
+		}
+	}
+	return nil
 }
 
 func planRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string]string, error) {
+	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return nil, nil, err
+	}
 	if err := requireRepo(sourceDir); err != nil {
 		return nil, nil, err
 	}

@@ -603,7 +603,7 @@ in-memory parse; object written via `hash-object -w`), same command/environment:
 
 - `BenchmarkPlanRewriteMapLinear200`: `165572475 ns/op` (~166 ms), 1 iteration.
 - `BenchmarkPlanRewriteMapMergeHeavy50`: `128097342 ns/op` (~128 ms), 1 iteration.
-- `TestPlanRewriteMapSubprocessCountLinear200`: **220 git subprocess invocations**
+- `TestPlanRewriteMapSubprocessCountLinear200`: **222 git subprocess invocations**
   for 200 commits (199 rewritten due parent-remap cascade).
 - `TestVerifyStagingRewriteResultSubprocessCountLinear`: **22 git subprocess invocations**
   for 50 commits (batch-read staging + batch-read referenced source originals).
@@ -611,10 +611,11 @@ in-memory parse; object written via `hash-object -w`), same command/environment:
   for 50 commits (read-only plan: snapshot/ref checks + staging-result verification).
 - `TestApplyStagingRewriteToSourceBranchesSubprocessCountLinear`: **27 git subprocess invocations**
   for 50 commits (plan + batched object transfer + CAS update-ref transaction + post-verify).
-- `TestPreflightLocalBranchRewriteSubprocessCountLinear`: **111 git subprocess invocations**
+- `TestPreflightLocalBranchRewriteSubprocessCountLinear`: **113 git subprocess invocations**
   for 50 commits (end-to-end read-only preflight: snapshot + temp staging clone/rewrite + plan/verify; no source ref/object mutation).
 
-This removes per-commit reads (one batch process per plan) and removes one
+The subprocess counts include the later object-store isolation checks. This
+removes per-commit reads (one batch process per plan) and removes one
 read-back subprocess per rewritten commit. Remaining planner cost is dominated by
 one `hash-object -w` per rewritten commit plus fixed repo/ref checks. Local apply
 transfer now batches rewritten-object writes via one `git hash-object -w -t commit --stdin-paths`
@@ -637,17 +638,22 @@ local-branch scope and results; unchanged known branch refs are included in the 
 transaction (so a moved unchanged ref fails closed atomically); update-ref command
 failures and post-apply verification failures are reported as uncertain outcome (refs
 may have changed; verify before retry); `AnalyzeRewriteScope` derives counts from one
-traversal and refuses detectable ref drift. A read-only exported preflight
-(`PlanLocalBranchApplyPreflight`, non-wired) reports planned/changed/unchanged branch
+traversal and refuses detectable ref drift. An internal preflight
+(`planLocalBranchApplyPreflight`, non-wired) reports planned/changed/unchanged branch
 updates from the same snapshot-bound plan; disposable tests prove it makes no ref
 changes and fails closed on snapshot drift/incomplete scope. `PreflightLocalBranchRewrite`
-composes this as a temp-staging read-only library preflight (no source mutation),
+composes this as a temp-staging library preflight intended to avoid source mutation,
 and `ai-repo-sanitize preflight --format text|json` exposes the same report as an
 experimental non-wired CLI evidence surface (CLI tests: JSON read-only success;
 unsupported tag/remote ref fail closed with exit 1 and no ref mutation).
-(non-wired) composes snapshot + temporary staging-clone rewrite + preflight report for
-library-only dry-run evidence (temp staging only; no source ref/object mutation), and
-fails closed on unsupported ref scope. This does **not** prove
+The staging clone avoids checkout and inherited templates, disables hooks on
+staging ref updates, and refuses repository-routing environment overrides.
+Disposable tests cover inherited checkout and ref hooks, a checkout filter,
+`GIT_OBJECT_DIRECTORY`, and a symlinked shared object directory; they check
+source refs and object files as well as the hook/filter marker. These fixtures
+do not establish isolation against every possible Git configuration, external
+process, filesystem race, or interruption.
+This does **not** prove
 publish/lease binding, remote behavior, crash/power-loss boundaries, new-ref-creation
 freezing, concurrent writers beyond tested CAS cases, or cutover safety.
 

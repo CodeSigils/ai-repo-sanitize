@@ -114,7 +114,7 @@ func TestPlanLocalBranchApplySubprocessCountLinear(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	if _, err := PlanLocalBranchApply(src, staging, results, before); err != nil {
+	if _, err := planStagingBranchApply(src, staging, results, before); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(countFile)

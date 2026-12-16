@@ -7,66 +7,66 @@ import (
 	"strings"
 )
 
-// LocalApplyPlan is a non-mutating dry-run plan for snapshot-bound local branch
+// localApplyPlan is a non-mutating dry-run plan for snapshot-bound local branch
 // apply. Experimental, non-wired.
-type LocalApplyPlan struct {
+type localApplyPlan struct {
 	Updates []refUpdate
 }
 
-func planStagingBranchApply(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPlan, error) {
+func planStagingBranchApply(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (localApplyPlan, error) {
 	scope := classifyRefScope(beforeRefs)
 	if scope.HasUnsupported {
-		return LocalApplyPlan{}, fmt.Errorf("unsupported ref scope for local branch apply: %s", scope.UnsupportedSummary())
+		return localApplyPlan{}, fmt.Errorf("unsupported ref scope for local branch apply: %s", scope.UnsupportedSummary())
 	}
 	branchRefs := map[string]bool{}
 	for _, ref := range scope.Branches {
 		branchRefs[ref] = true
 	}
 	if len(branchRefs) == 0 {
-		return LocalApplyPlan{}, fmt.Errorf("no local branch refs in snapshot")
+		return localApplyPlan{}, fmt.Errorf("no local branch refs in snapshot")
 	}
 	if len(results) != len(branchRefs) {
-		return LocalApplyPlan{}, fmt.Errorf("rewrite results do not match snapshot branch scope: got %d results for %d branches", len(results), len(branchRefs))
+		return localApplyPlan{}, fmt.Errorf("rewrite results do not match snapshot branch scope: got %d results for %d branches", len(results), len(branchRefs))
 	}
 	seen := map[string]bool{}
 	byRef := map[string]StagingRewriteResult{}
 	for _, res := range results {
 		name := strings.TrimSpace(res.Branch)
 		if name == "" {
-			return LocalApplyPlan{}, fmt.Errorf("rewrite result has empty branch name")
+			return localApplyPlan{}, fmt.Errorf("rewrite result has empty branch name")
 		}
 		ref := "refs/heads/" + name
 		if seen[ref] {
-			return LocalApplyPlan{}, fmt.Errorf("duplicate rewrite result for %s", ref)
+			return localApplyPlan{}, fmt.Errorf("duplicate rewrite result for %s", ref)
 		}
 		seen[ref] = true
 		before, ok := beforeRefs[ref]
 		if !ok {
-			return LocalApplyPlan{}, fmt.Errorf("rewrite result does not match snapshot branch scope: %s", ref)
+			return localApplyPlan{}, fmt.Errorf("rewrite result does not match snapshot branch scope: %s", ref)
 		}
 		if res.OldTip != before.oid {
-			return LocalApplyPlan{}, fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, before.oid, res.OldTip)
+			return localApplyPlan{}, fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, before.oid, res.OldTip)
 		}
 		byRef[ref] = res
 	}
 	for ref := range branchRefs {
 		if !seen[ref] {
-			return LocalApplyPlan{}, fmt.Errorf("missing rewrite result for snapshot branch: %s", ref)
+			return localApplyPlan{}, fmt.Errorf("missing rewrite result for snapshot branch: %s", ref)
 		}
 	}
 
 	afterRefs, err := refFingerprint(sourceDir)
 	if err != nil {
-		return LocalApplyPlan{}, err
+		return localApplyPlan{}, err
 	}
 	if !sameRefFingerprint(beforeRefs, afterRefs) {
-		return LocalApplyPlan{}, fmt.Errorf("source refs changed before apply (snapshot mismatch)")
+		return localApplyPlan{}, fmt.Errorf("source refs changed before apply (snapshot mismatch)")
 	}
 
 	for _, ref := range scope.Branches {
 		res := byRef[ref]
 		if err := verifyStagingRewriteResult(sourceDir, stagingDir, res); err != nil {
-			return LocalApplyPlan{}, fmt.Errorf("verify before apply (%s): %w", res.Branch, err)
+			return localApplyPlan{}, fmt.Errorf("verify before apply (%s): %w", res.Branch, err)
 		}
 	}
 
@@ -77,7 +77,7 @@ func planStagingBranchApply(sourceDir, stagingDir string, results []StagingRewri
 		// source branch ref. This does not freeze creation of new refs.
 		updates = append(updates, refUpdate{Ref: ref, Old: res.OldTip, New: res.NewTip})
 	}
-	return LocalApplyPlan{Updates: updates}, nil
+	return localApplyPlan{Updates: updates}, nil
 }
 
 // applyStagingRewriteToSourceBranches applies verified staging-rewrite results
@@ -182,14 +182,6 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 	return nil
 }
 
-// PlanLocalBranchApply is a read-only verified preflight. It returns the exact
-// CAS updates (including unchanged known branch refs) that a local apply would
-// attempt, without transferring objects or mutating refs.
-// Experimental, non-wired.
-func PlanLocalBranchApply(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPlan, error) {
-	return planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
-}
-
 // LocalApplyPreflight is a read-only summary of a planned local branch apply.
 // It does not mutate source refs or objects.
 type LocalApplyPreflight struct {
@@ -200,9 +192,9 @@ type LocalApplyPreflight struct {
 	TotalUpdates      int
 }
 
-// PlanLocalBranchApplyPreflight validates a snapshot-bound local apply plan and
+// planLocalBranchApplyPreflight validates a snapshot-bound local apply plan and
 // returns a read-only summary. It performs no ref/object mutations.
-func PlanLocalBranchApplyPreflight(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPreflight, error) {
+func planLocalBranchApplyPreflight(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPreflight, error) {
 	plan, err := planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
 	if err != nil {
 		return LocalApplyPreflight{}, err
@@ -229,6 +221,9 @@ func PlanLocalBranchApplyPreflight(sourceDir, stagingDir string, results []Stagi
 // and returns a local-apply preflight summary. It does not mutate source refs or
 // source objects; temporary staging data is removed on return. Experimental, non-wired.
 func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) {
+	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return LocalApplyPreflight{}, err
+	}
 	before, err := refFingerprint(sourceDir)
 	if err != nil {
 		return LocalApplyPreflight{}, err
@@ -242,5 +237,5 @@ func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) 
 	if err != nil {
 		return LocalApplyPreflight{}, err
 	}
-	return PlanLocalBranchApplyPreflight(sourceDir, stagingDir, results, before)
+	return planLocalBranchApplyPreflight(sourceDir, stagingDir, results, before)
 }
