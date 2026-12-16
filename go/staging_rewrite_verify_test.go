@@ -198,3 +198,66 @@ func TestVerifyStagingRewriteResultFailsOnManyToOneMetadataMismatch(t *testing.T
 		t.Fatalf("expected headers mismatch (lost metadata), got: %v", err)
 	}
 }
+
+func TestVerifyStagingRewriteResultFailsOnMissingSourceMapEntry(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	staging := filepath.Join(t.TempDir(), "staging")
+	res, err := rewriteBranchInStagingClone(src, staging, "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Drop one entry so a source commit is unmapped.
+	tampered := res
+	tampered.Entries = tampered.Entries[:len(res.Entries)-1]
+	err = verifyStagingRewriteResult(src, staging, tampered)
+	if err == nil || !strings.Contains(err.Error(), "missing from rewrite map") {
+		t.Fatalf("expected missing-map error, got: %v", err)
+	}
+}
+
+func TestVerifyStagingRewriteResultFailsOnConflictingMapEntry(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	staging := filepath.Join(t.TempDir(), "staging")
+	res, err := rewriteBranchInStagingClone(src, staging, "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := res
+	tampered.Entries = append([]RewriteMapEntry{}, res.Entries...)
+	tampered.Entries = append(tampered.Entries, RewriteMapEntry{OldSHA: res.OldTip, NewSHA: "deadbeef", Changed: true})
+	err = verifyStagingRewriteResult(src, staging, tampered)
+	if err == nil || !strings.Contains(err.Error(), "conflicting rewrite map entry") {
+		t.Fatalf("expected conflict error, got: %v", err)
+	}
+}
+
+func TestVerifyStagingRewriteResultFailsOnUnreachableMappedCommit(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	staging := filepath.Join(t.TempDir(), "staging")
+	res, err := rewriteBranchInStagingClone(src, staging, "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tamper staging tip to old tip while keeping new mapping result.
+	runGit(t, staging, "update-ref", "refs/heads/master", res.OldTip)
+	tampered := res
+	tampered.NewTip = res.OldTip
+	err = verifyStagingRewriteResult(src, staging, tampered)
+	if err == nil || !strings.Contains(err.Error(), "tip mismatch") && !strings.Contains(err.Error(), "not reachable") && !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("expected fail-closed mismatch, got: %v", err)
+	}
+}
