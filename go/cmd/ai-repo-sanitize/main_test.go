@@ -344,9 +344,16 @@ func TestPreflightCommandFailsClosedOnBlockedGitEnv(t *testing.T) {
 	git("commit", "--allow-empty", "-m", "root")
 	beforeMaster := strings.TrimSpace(string(mustGitOut(t, work, "rev-parse", "refs/heads/master")))
 
-	for _, envName := range []string{"GIT_OBJECT_DIRECTORY", "GIT_CONFIG_PARAMETERS"} {
-		t.Run(envName, func(t *testing.T) {
-			t.Setenv(envName, "/tmp/not-allowed")
+	cases := []struct{ name, value string }{
+		{"GIT_OBJECT_DIRECTORY", "/tmp/not-allowed"},
+		{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "/tmp/not-allowed"},
+		{"GIT_CONFIG_PARAMETERS", "'user.name=bad'"},
+		{"GIT_CONFIG_COUNT", "1"},
+		{"GIT_CONFIG_KEY_0", "user.name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.name, tc.value)
 			var out strings.Builder
 			code := runWithOutput([]string{"preflight", "--path", work, "--format", "json"}, &out)
 			if code != 1 {
@@ -359,7 +366,7 @@ func TestPreflightCommandFailsClosedOnBlockedGitEnv(t *testing.T) {
 			cmd := exec.Command("git", "-C", work, "rev-parse", "refs/heads/master")
 			var filtered []string
 			for _, e := range os.Environ() {
-				if strings.HasPrefix(e, envName+"=") {
+				if strings.HasPrefix(e, tc.name+"=") {
 					continue
 				}
 				filtered = append(filtered, e)
