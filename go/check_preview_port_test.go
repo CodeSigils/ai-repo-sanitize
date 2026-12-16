@@ -392,6 +392,31 @@ func TestCLIParseErrorPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("unknown-flag-exit-code", func(t *testing.T) {
+		repo := filepath.Join(root, "repo-flag")
+		for _, args := range [][]string{
+			{"git", "init", "--initial-branch", "master", repo},
+			{"git", "-C", repo, "config", "user.name", "Tester"},
+			{"git", "-C", repo, "config", "user.email", "t@example.com"},
+			{"git", "-C", repo, "commit", "--allow-empty", "-m", "init"},
+		} {
+			cmd := exec.Command(args[0], args[1:]...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+		for _, cmdName := range []string{"check", "preview", "rewrite"} {
+			args := []string{cmdName, "--path", repo, "--bogus"}
+			pyArgs := append([]string{python, "-m", "ai_repo_sanitize.cli"}, args...)
+			pyExit, pyOut := runCLI(t, root, pyEnv, pyArgs...)
+			goArgs := append([]string{bin}, args...)
+			goExit, goOut := runCLI(t, root, nil, goArgs...)
+			if pyExit != goExit || pyExit != 2 {
+				t.Fatalf("%s: exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", cmdName, pyExit, goExit, pyOut, goOut)
+			}
+		}
+	})
 }
 
 func TestCheckPreviewMultiCommitOrderPortMatchesPython(t *testing.T) {
