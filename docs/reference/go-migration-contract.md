@@ -142,7 +142,7 @@ line boundaries, including a fenced example. A Go differential test
 (`go/verify_urls_port_test.go`) compares Python and Go on a disposable fixture
 root served by a local HTTP server for a reachable URL pass case, a zero-URL
 pass case (no links in scanned docs), redirect
-(301/302/303/307/308) URL pass cases, a HEAD 405 to GET fallback, mixed Markdown and bare URLs
+(301/302/303/307/308) URL pass cases, HEAD 405/501 to GET fallback cases, mixed Markdown and bare URLs
 with a duplicate and an ignored inline-code URL, unreachable HTTP 400/401/403/404/410/429/500/502/503/504 failure
 cases, an invalid-UTF-8 unreadable-doc failure case, and invalid-argument
 exit-code parity (`--root`; Python `--root` added for fixture targeting,

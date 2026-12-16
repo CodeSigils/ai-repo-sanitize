@@ -106,6 +106,13 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 			} else {
 				w.WriteHeader(http.StatusOK)
 			}
+		case "/head501":
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusNotImplemented)
+			} else {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("ok"))
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("missing"))
@@ -434,6 +441,19 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 	t.Run("head-405-falls-back-to-get", func(t *testing.T) {
 		root := t.TempDir()
 		url := server.URL + "/fallback"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(url+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "  [ok] README.md: " + url + "\nverify-urls: PASS (1 unique URLs reachable)\n"
+		if exits != 0 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching pass; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
+		}
+	})
+
+	t.Run("head-501-falls-back-to-get", func(t *testing.T) {
+		root := t.TempDir()
+		url := server.URL + "/head501"
 		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(url+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
