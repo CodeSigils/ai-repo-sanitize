@@ -132,8 +132,8 @@ tests. The commit-message checker also has an experimental Go port at
 `go/cmd/check-commit-messages`; a Go differential test
 (`go/check_commit_messages_port_test.go`) compares Python and Go on disposable
 fixtures for a passing message file, missing `what`/`why` body labels, a
-commit-range case with an attribution trailer, `--allow-bodyless` message-file
-acceptance, Dependabot-authored bodyless range acceptance, an empty
+commit-range case with an attribution trailer, `--allow-bodyless` subject-only
+message-file acceptance, Dependabot-authored bodyless range acceptance, an empty
 `base==head` range pass (0 commits checked), a multi-commit passing range
 (`checked 2 commit(s)`), conflicting-argument
 exit-code parity, missing-argument exit-code parity, base-without-head

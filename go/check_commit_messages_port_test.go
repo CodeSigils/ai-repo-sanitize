@@ -170,6 +170,23 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("message-file-allow-bodyless-pass", func(t *testing.T) {
+		dir := t.TempDir()
+		msg := filepath.Join(dir, "msg.txt")
+		if err := os.WriteFile(msg, []byte("fix: subject only\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", msg, "--allow-bodyless")
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", msg, "--allow-bodyless")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 1 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
+
 	t.Run("invalid-args-exit-code", func(t *testing.T) {
 		dir := t.TempDir()
 		msg := filepath.Join(dir, "msg.txt")
