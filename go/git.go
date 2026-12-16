@@ -154,6 +154,14 @@ func requireRepo(dir string) error {
 }
 
 func checkedCommitIDs(dir string) ([]byte, error) {
+	return checkedCommitIDsWithArgs(dir, "--all")
+}
+
+func checkedCommitIDsTopoReverse(dir string) ([]byte, error) {
+	return checkedCommitIDsWithArgs(dir, "--all", "--reverse", "--topo-order")
+}
+
+func checkedCommitIDsWithArgs(dir string, revListArgs ...string) ([]byte, error) {
 	replacements, err := git(dir, "--no-replace-objects", "for-each-ref", "--format=%(refname)", "refs/replace/")
 	if err != nil {
 		return nil, fmt.Errorf("could not inspect Git replacement refs: %w", err)
@@ -161,7 +169,8 @@ func checkedCommitIDs(dir string) ([]byte, error) {
 	if len(bytes.TrimSpace(replacements)) != 0 {
 		return nil, fmt.Errorf("replacement refs are present; refusing scan")
 	}
-	ids, err := git(dir, "--no-replace-objects", "rev-list", "--all")
+	args := append([]string{"--no-replace-objects", "rev-list"}, revListArgs...)
+	ids, err := git(dir, args...)
 	if err != nil {
 		return nil, err
 	}
