@@ -382,6 +382,11 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			"paragraph-separator-u2029": "\u2029",
 			"nel-u0085":                 "\u0085",
 			"carriage-return":           "\r",
+			"vertical-tab":              "\v",
+			"form-feed":                 "\f",
+			"file-separator":            "\x1c",
+			"group-separator":           "\x1d",
+			"record-separator":          "\x1e",
 		} {
 			sep := sep
 			name := name
