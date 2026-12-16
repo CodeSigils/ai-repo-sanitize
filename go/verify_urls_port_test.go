@@ -82,6 +82,24 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		case "/unavailable-503":
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("no"))
+		case "/bad-request-400":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("no"))
+		case "/unauthorized-401":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte("no"))
+		case "/gone-410":
+			w.WriteHeader(http.StatusGone)
+			_, _ = w.Write([]byte("no"))
+		case "/too-many-429":
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("no"))
+		case "/bad-gateway-502":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("no"))
+		case "/gateway-timeout-504":
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte("no"))
 		case "/fallback":
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusMethodNotAllowed)
@@ -182,6 +200,120 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		}
 		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
 			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 503)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-400-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/bad-request-400"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 400)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-401-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/unauthorized-401"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 401)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-410-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/gone-410"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 410)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-429-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/too-many-429"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 429)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-502-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/bad-gateway-502"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 502)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-504-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/gateway-timeout-504"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 504)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("%s output missing %q:\n%s", name, want, out)
 				}
