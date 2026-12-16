@@ -253,4 +253,22 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("no-urls-pass", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# Title\n\nNo links here.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "docs", "README.md"), []byte("# Docs\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "verify-urls: PASS (0 unique URLs reachable)\n"
+		if exits != 0 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching pass; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
+		}
+	})
 }

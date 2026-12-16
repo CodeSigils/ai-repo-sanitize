@@ -140,7 +140,8 @@ offline tests for extraction, hidden files, HEAD-to-GET fallback, failures,
 and request retries. A differential fixture checks Unicode whitespace and
 line boundaries, including a fenced example. A Go differential test
 (`go/verify_urls_port_test.go`) compares Python and Go on a disposable fixture
-root served by a local HTTP server for a reachable URL pass case, a redirect
+root served by a local HTTP server for a reachable URL pass case, a zero-URL
+pass case (no links in scanned docs), a redirect
 (302) URL pass case, a HEAD 405 to GET fallback, mixed Markdown and bare URLs
 with a duplicate and an ignored inline-code URL, an unreachable HTTP 404 failure
 case, an invalid-UTF-8 unreadable-doc failure case, and invalid-argument
