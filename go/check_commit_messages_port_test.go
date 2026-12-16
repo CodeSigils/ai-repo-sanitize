@@ -299,4 +299,21 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("no-final-newline output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("message-file-utf8-bom-pass", func(t *testing.T) {
+		dir := t.TempDir()
+		bom := filepath.Join(dir, "bom.txt")
+		if err := os.WriteFile(bom, append([]byte{0xEF, 0xBB, 0xBF}, []byte("fix: thing\n\nwhat: x\nwhy: y\n")...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", bom)
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", bom)
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 1 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
 }

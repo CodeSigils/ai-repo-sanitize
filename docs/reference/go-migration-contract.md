@@ -136,7 +136,7 @@ commit-range case with an attribution trailer, `--allow-bodyless` message-file
 acceptance, Dependabot-authored bodyless range acceptance, conflicting-argument
 exit-code parity, missing-argument exit-code parity, base-without-head
 exit-code parity, head-without-base exit-code parity, missing message-file
-read-error parity (exit 2 with matching "could not read messages"/"no such file or directory" signals), bad-revision range read-error parity (exit 2 with matching "could not read messages"/"unknown revision" signals), message-file-directory read-error parity (exit 2 with matching "could not read messages"/"is a directory" signals), and range-outside-git-repo read-error parity (exit 2 with identical "could not read messages"/"not a git repository" output), and CRLF/no-final-newline message-file pass parity (`go/check_commit_messages_port_test.go`).
+read-error parity (exit 2 with matching "could not read messages"/"no such file or directory" signals), bad-revision range read-error parity (exit 2 with matching "could not read messages"/"unknown revision" signals), message-file-directory read-error parity (exit 2 with matching "could not read messages"/"is a directory" signals), and range-outside-git-repo read-error parity (exit 2 with identical "could not read messages"/"not a git repository" output), CRLF/no-final-newline message-file pass parity, and UTF-8-BOM message-file pass parity (`go/check_commit_messages_port_test.go`).
 Argument-error text, unusual Unicode line separators, and other edge cases
 remain unverified. An experimental URL verifier at `go/cmd/verify-urls` has
 offline tests for extraction, hidden files, HEAD-to-GET fallback, failures,
