@@ -361,6 +361,8 @@ then follow the recovery/discard table in
 `publish-started` or `nudge-started`.
 Even `backup-ready` can mean local refs have changed; treat the work clone as
 untrusted until inspected or replaced.
+If writing a marker fails, inspect the backup, worktree and remote before
+retrying; an earlier marker may not describe the most recent attempted phase.
 
 Durable repository state is git history — the mirror backup, the rewritten
 clone, and the branch that was force-pushed. Clean up scratch directories

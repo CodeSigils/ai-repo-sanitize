@@ -280,6 +280,16 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Initial marker write failure (2026-12-16, disposable local fixtures)**
+    — A directory at the temporary marker path prevented the first marker write.
+    Python and Go stopped after creating the mirror backup, before changing the
+    local branch or remote, and preserved the obstruction. Python previously
+    printed a traceback; it now reports the failed phase and marker path and
+    asks the operator to inspect state before retrying. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_initial_marker_write_failure_refuses_before_rewrite`
+    and `go/rewrite_state_test.go::TestInitialMarkerWriteFailureRefusesBeforeRewrite`.
+    Later marker-write failures and power-loss behavior are not covered here.
+
   - **Filter fails after modifying local refs (2026-12-16, disposable local
     fixtures)** — A wrapper ran filter-repo successfully, then returned a
     failure before its caller could mark the rewrite complete. Python and Go

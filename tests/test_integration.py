@@ -215,6 +215,30 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertIsNotNone(state.get("before_tree"))
         self.assertIsNone(state.get("expected_remote"))
 
+    def test_initial_marker_write_failure_refuses_before_rewrite(self) -> None:
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        backup = self.root / "backup-marker-fail.git"
+        temporary_marker = self.root / "backup-marker-fail.git.rewrite-state.json.tmp"
+        temporary_marker.mkdir()
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("could not write rewrite state", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        for repository in (self.work / ".git", self.bare, backup):
+            tip = subprocess.run(
+                ["git", "--git-dir", str(repository), "rev-parse", "refs/heads/master"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.assertEqual(tip, original)
+        self.assertTrue(temporary_marker.is_dir())
+        self.assertFalse(backup.with_name(backup.name + ".rewrite-state.json").exists())
+
     def test_filter_failure_after_local_rewrite_leaves_backup_ready_marker(self) -> None:
         import json
 

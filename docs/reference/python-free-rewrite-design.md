@@ -231,6 +231,12 @@ both preserve the original backup and remote tips:
 and `go/rewrite_state_test.go::TestFilterFailureAfterLocalRewriteLeavesBackupReadyMarker`.
 This is not process-kill or power-loss evidence.
 
+An obstructed initial marker write stops Python and Go before local rewrite or
+push, after backup creation, with all three branch tips unchanged:
+`tests/test_integration.py::EndToEndRewriteTest::test_initial_marker_write_failure_refuses_before_rewrite`
+and `go/rewrite_state_test.go::TestInitialMarkerWriteFailureRefusesBeforeRewrite`.
+Later marker-write failure boundaries are not established by these tests.
+
 Use this checklist to turn the matrix above into gateable work. A row is "green"
 only when the named fixture/test passes on a supported platform and the
 contract/docs record the same claim. Disposable local fixtures only; no real

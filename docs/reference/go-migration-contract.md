@@ -51,6 +51,13 @@ verify the backup and remote retain their original tips in that scenario:
 and `go/rewrite_state_test.go::TestFilterFailureAfterLocalRewriteLeavesBackupReadyMarker`.
 This does not prove process-kill or power-loss behavior.
 
+An obstructed initial marker write stops both paths after backup and before
+rewrite or push, with local, backup and remote branch tips unchanged:
+`tests/test_integration.py::EndToEndRewriteTest::test_initial_marker_write_failure_refuses_before_rewrite`
+and `go/rewrite_state_test.go::TestInitialMarkerWriteFailureRefusesBeforeRewrite`.
+Python reports a controlled error identifying the marker and failed phase;
+later marker-write failures remain unverified by these fixtures.
+
 For RW-02, both implementations now pass an explicit list of refs with
 replacement lookup disabled and select `--replace-refs update-no-add`. In
 disposable tests, a replacement ref introduced after enumeration survives

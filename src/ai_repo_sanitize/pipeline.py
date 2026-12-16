@@ -273,11 +273,17 @@ def _write_state(backup_dir: Path | None, **fields: object) -> None:
     payload = {"version": 1, "backup_dir": str(backup_dir.resolve()), **fields}
     tmp = path.with_name(path.name + ".tmp")
     data = json.dumps(payload, sort_keys=True) + "\n"
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise PipelineError(
+            f"could not write rewrite state for phase {fields.get('phase')!r} at {path}: {exc}; "
+            "inspect the backup, worktree and remote before retrying"
+        ) from exc
     try:
         dfd = os.open(path.parent, os.O_RDONLY)
     except OSError:

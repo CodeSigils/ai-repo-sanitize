@@ -350,6 +350,31 @@ func TestRewriteFailureAfterBackupLeavesBackupReadyMarker(t *testing.T) {
 	}
 }
 
+func TestInitialMarkerWriteFailureRefusesBeforeRewrite(t *testing.T) {
+	root, work, remote := leaseFixture(t)
+	original := runGit(t, work, "rev-parse", "HEAD")
+	backup := filepath.Join(root, "backup.git")
+	temporaryMarker := backup + ".rewrite-state.json.tmp"
+	if err := os.Mkdir(temporaryMarker, 0755); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+	if err == nil || report.Pushed {
+		t.Fatalf("expected marker failure: report=%+v err=%v", report, err)
+	}
+	for _, repository := range []string{filepath.Join(work, ".git"), remote, backup} {
+		if tip := runGit(t, root, "--git-dir", repository, "rev-parse", "refs/heads/master"); tip != original {
+			t.Fatalf("repository %s changed: %s", repository, tip)
+		}
+	}
+	if info, err := os.Stat(temporaryMarker); err != nil || !info.IsDir() {
+		t.Fatalf("marker obstruction not preserved: %v", err)
+	}
+	if _, err := os.Stat(backup + ".rewrite-state.json"); !os.IsNotExist(err) {
+		t.Fatalf("unexpected marker: %v", err)
+	}
+}
+
 func TestFilterFailureAfterLocalRewriteLeavesBackupReadyMarker(t *testing.T) {
 	filter, err := exec.LookPath("git-filter-repo")
 	if err != nil {
