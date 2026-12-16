@@ -2,6 +2,7 @@ package sanitize
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -186,4 +187,38 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 // Experimental, non-wired.
 func PlanLocalBranchApply(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPlan, error) {
 	return planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
+}
+
+// LocalApplyPreflight is a read-only summary of a planned local branch apply.
+// It does not mutate source refs or objects.
+type LocalApplyPreflight struct {
+	Scope             RefScopeReport
+	PlannedBranches   []string
+	ChangedBranches   []string
+	UnchangedBranches []string
+	TotalUpdates      int
+}
+
+// PlanLocalBranchApplyPreflight validates a snapshot-bound local apply plan and
+// returns a read-only summary. It performs no ref/object mutations.
+func PlanLocalBranchApplyPreflight(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPreflight, error) {
+	plan, err := planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
+	if err != nil {
+		return LocalApplyPreflight{}, err
+	}
+	scope := classifyRefScope(beforeRefs)
+	out := LocalApplyPreflight{Scope: scope, TotalUpdates: len(plan.Updates)}
+	for _, u := range plan.Updates {
+		name := strings.TrimPrefix(u.Ref, "refs/heads/")
+		out.PlannedBranches = append(out.PlannedBranches, name)
+		if u.Old != u.New {
+			out.ChangedBranches = append(out.ChangedBranches, name)
+		} else {
+			out.UnchangedBranches = append(out.UnchangedBranches, name)
+		}
+	}
+	sort.Strings(out.PlannedBranches)
+	sort.Strings(out.ChangedBranches)
+	sort.Strings(out.UnchangedBranches)
+	return out, nil
 }

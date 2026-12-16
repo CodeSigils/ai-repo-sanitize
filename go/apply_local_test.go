@@ -531,3 +531,79 @@ func TestApplyStagingRewriteToSourceBranchesFailsWhenBatchWriteFails(t *testing.
 		t.Fatalf("source changed on batch write failure: got %s want %s", got, results[0].OldTip)
 	}
 }
+
+func TestPlanLocalBranchApplyPreflightIsReadOnly(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "feature")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "clean")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre, err := PlanLocalBranchApplyPreflight(src, staging, results, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pre.TotalUpdates != 2 || len(pre.PlannedBranches) != 2 {
+		t.Fatalf("unexpected preflight: %+v", pre)
+	}
+	if len(pre.ChangedBranches) != 1 || pre.ChangedBranches[0] != "feature" {
+		t.Fatalf("expected only feature changed: %+v", pre)
+	}
+	if len(pre.UnchangedBranches) != 1 || pre.UnchangedBranches[0] != "master" {
+		t.Fatalf("expected master unchanged: %+v", pre)
+	}
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("ref count changed: before=%d after=%d", len(before), len(after))
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Fatalf("ref changed by preflight: %s", k)
+		}
+	}
+}
+
+func TestPlanLocalBranchApplyPreflightFailsClosedOnIncompleteResults(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyMaster := make([]StagingRewriteResult, 0, 1)
+	for _, r := range results {
+		if r.Branch == "master" {
+			onlyMaster = append(onlyMaster, r)
+		}
+	}
+	_, err = PlanLocalBranchApplyPreflight(src, staging, onlyMaster, before)
+	if err == nil || !strings.Contains(err.Error(), "do not match snapshot branch scope") {
+		t.Fatalf("expected scope mismatch, got: %v", err)
+	}
+}
