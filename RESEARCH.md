@@ -16,6 +16,16 @@ contract changes.
 
 ## 2. Git and CI mechanics (empirically verified)
 
+- **Go quality guidance (checked 2026-12-16):** Go's [race detector](https://go.dev/doc/articles/race_detector)
+  observes races on executed paths; it is not proof of Git ref or process
+  safety. [Go fuzzing](https://go.dev/doc/security/fuzz/) supports deterministic
+  input exploration and retained regressions; [Go diagnostics](https://go.dev/doc/diagnostics)
+  describes profiling to identify performance costs. Local decision: apply
+  these proportionately to the experimental port, alongside disposable Git
+  fixtures and the existing migration contract, in
+  [Go quality standard](docs/reference/go-quality-standard.md). This does not
+  change the canonical gate or approve cutover.
+
 - **Go URL verifier connection refusal (2026-12-16):** A local bound,
   non-listening socket produced `URLError` in Python and a transport error in
   Go. The Go port now maps only `ECONNREFUSED` to `URLError`; the differential

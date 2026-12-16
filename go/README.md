@@ -6,6 +6,9 @@ supported implementation while parity and distribution are assessed. The Go
 binary supports `check`, `preview`, and `rewrite`; rewriting still invokes
 `git-filter-repo`, whose message callback requires Python.
 
+Contributors should follow the [Go quality standard](../docs/reference/go-quality-standard.md)
+alongside the migration contract and the existing validation gates.
+
 For `rewrite --push`, both local implementations require the selected local
 branch to match the backup's branch tip, and the origin fetch and push URLs
 must each match the backup source.

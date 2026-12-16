@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> Last reviewed: 2026-11-22
+> Last reviewed: 2026-12-16
 
 This file is the first stop for any agent (or maintainer) working in this
 repository. For git/VCS operations, read this file first, then follow
@@ -23,6 +23,8 @@ validate work, and which guardrails apply.
 Before claiming completion of a change to `src/`, `tests/`, `scripts`, hooks,
 or docs, run the [canonical validation gate](CONTRIBUTING.md#canonical-validation-gate).
 `CONTRIBUTING.md` owns the commands and contributor-facing recommendations.
+For Go changes, also follow the [Go quality standard](docs/reference/go-quality-standard.md)
+and the experimental checks linked there.
 
 ## Guardrails for agents
 
