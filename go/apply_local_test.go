@@ -485,3 +485,49 @@ func TestPlanStagingBranchApplyIsReadOnlyAndIncludesUnchangedRefs(t *testing.T) 
 		t.Fatalf("plan mutated source refs")
 	}
 }
+
+func TestApplyStagingRewriteToSourceBranchesFailsWhenBatchWriteFails(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// Fail only hash-object writes into source repo (batch transfer path); all other commands pass.
+	logPath := filepath.Join(bin, "seen.txt")
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\necho \"CMD:$*\" >> %s\nfor a in \"$@\"; do :; done\n# fail batch hash-object write into source repo\ncase \"$*\" in *\"-C %s\"*hash-object*) echo 'injected batch write failure' >&2; exit 1 ;; esac\nexec %s \"$@\"\n", strconv.Quote(logPath), src, strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = applyStagingRewriteToSourceBranches(src, staging, results, before)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "refs may have changed") {
+		t.Fatalf("batch write failure should happen before ref mutation: %v", err)
+	}
+	if !strings.Contains(err.Error(), "transfer") && !strings.Contains(err.Error(), "injected batch write failure") {
+		t.Fatalf("expected transfer/write error, got: %v", err)
+	}
+	got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	if got != results[0].OldTip {
+		t.Fatalf("source changed on batch write failure: got %s want %s", got, results[0].OldTip)
+	}
+}
