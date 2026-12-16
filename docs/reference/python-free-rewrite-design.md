@@ -614,9 +614,18 @@ one `hash-object -w` per rewritten commit plus fixed repo/ref checks. Next
 candidate is bounded batch object writing with equivalence + failure-injection
 evidence.
 
-## Source-ref transaction / publish lease plan (not implemented)
+## Source-ref transaction / publish lease plan (partially prototyped, not wired)
 
 This is a design boundary for future implementation, not evidence.
+
+Experimental disposable-repo evidence (2026-12-16): `go/ref_tx.go` `atomicUpdateRefs`
+and `go/apply_local.go` `applyStagingRewriteToSourceBranches` (tests only, non-wired)
+prove compare-and-swap all-or-nothing local ref updates from a captured snapshot
+after staging-result verification/object transfer in disposable repos. Failure-injection
+tests prove stale snapshot / moved source ref / tampered staging fail closed without
+partial source ref movement (`go/ref_tx_test.go`, `go/apply_local_test.go`). This does
+**not** prove publish/lease binding, remote behavior, crash/power-loss boundaries,
+concurrent writers beyond tested CAS cases, or cutover safety.
 
 - **Snapshot binding:** capture source ref fingerprint + target branch tips + remote URL/fetch-push/HEAD metadata (as applicable) before planning. The rewrite plan/result is valid only for that named snapshot.
 - **Staging isolation:** plan and write candidate objects only in disposable staging clone/object store; verify staging isolation before writes.
