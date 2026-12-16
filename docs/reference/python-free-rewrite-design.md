@@ -118,30 +118,35 @@ construction only; it does **not** prove parent-map rewriting across history,
 tree preservation across a rewritten graph, ref transaction/update, tag/signature
 handling, publish binding, crash consistency, or Python-free cutover.
 
-An internal, non-wired Go isolated-staging linear rewrite-map prototype
-(`planLinearRewriteMap` in `go/rewrite_map.go`, package `sanitize`, tests only)
-walks a verified source snapshot in topological oldest->newest order
-(`checkedCommitIDsTopoReverse`: replacement-ref refusal + `rev-list --all
---reverse --topo-order --no-replace-objects` + raw commit-object NUL/malformed
-checks), parses each commit read-only, fails closed on merge commits (multiple
-parents) or missing parent-map entries, remaps single-parent headers when an
-ancestor changed, strips attribution messages when needed, and writes only
-candidate commit objects to an isolated disposable staging repo via the existing
-staging rewrite helper. It performs no source ref updates and does not invoke
-git-filter-repo. Differential/disposable evidence (2026-12-16):
+An internal, non-wired Go isolated-staging rewrite-map prototype
+(`planRewriteMap` in `go/rewrite_map.go`, package `sanitize`, tests only;
+`planLinearRewriteMap` alias retained) walks a verified source snapshot in
+topological oldest->newest order (`checkedCommitIDsTopoReverse`:
+replacement-ref refusal + `rev-list --all --reverse --topo-order
+--no-replace-objects` + raw commit-object NUL/malformed checks), parses each
+commit read-only, fails closed on missing parent-map entries, remaps parent
+headers (0..N parents, preserving parent order) when an ancestor changed, strips
+attribution messages when needed, and writes only candidate commit objects to an
+isolated disposable staging repo via the existing staging rewrite helper. It
+performs no source ref updates and does not invoke git-filter-repo.
+Differential/disposable evidence (2026-12-16):
 `go/rewrite_map_test.go::TestPlanLinearRewriteMapRemapsParentAndPreservesMetadata`
 proves a linear history (root clean, middle attributed, child clean) rewrites the
 middle message with Python `strip_attribution` oracle parity, rewrites the child
 only because its parent changed, remaps the child parent to the rewritten middle
 SHA while preserving child tree/author/committer/message bytes, leaves source
 refs unchanged, writes no staging refs, and keeps rewritten objects absent from
-source; `TestPlanLinearRewriteMapFailsClosedOnMergeCommit` proves merge commits
-fail closed; `TestPlanLinearRewriteMapCleanHistoryUnchanged` proves a clean
-human-coauthor-only history yields an unchanged map. This proves isolated
-linear parent-remap candidate-object construction only; it does **not** prove
-merge/octopus handling, full graph rewrite equivalence, tag/signature/encoding/
-extra-header policy, ref transaction/update, source/staging ref safety under
-concurrent mutation, publish binding, crash consistency, or Python-free cutover.
+source; `TestPlanRewriteMapRemapsMergeParentsAndPreservesMetadata` proves a
+2-parent merge remaps only the changed parent while preserving parent order and
+merge metadata/message bytes; `TestPlanRewriteMapStripsMergeMessageAndRemapsParents`
+proves merge-message attribution stripping with Python-oracle parity when parent
+remap is also required; `TestPlanLinearRewriteMapCleanHistoryUnchanged` proves a
+clean human-coauthor-only history yields an unchanged map. This proves isolated
+linear/2-parent-merge parent-remap candidate-object construction only; it does
+**not** prove octopus (3+ parent) merge fixture parity, full graph rewrite
+equivalence, tag/signature/encoding/extra-header policy, ref transaction/update,
+source/staging ref safety under concurrent mutation, publish binding, crash
+consistency, or Python-free cutover.
 
 ## Proposed boundaries and invariants
 
@@ -310,7 +315,7 @@ local gate commands) unless marked otherwise; it is not cutover proof.
 
 | Decision | Existing executable evidence (current) | Remaining proof gaps / required before implementation or cutover |
 | --- | --- | --- |
-| Python-free endpoint | Grounding only: Python is supported path (`src/ai_repo_sanitize/*`, `scripts/*`, canonical gate). Go rewrite is experimental and still delegates to `git-filter-repo` + embedded Python callback (`go/rewrite.go`, `go/patterns.go`). Experimental non-wired Go message-mapping prototype (`go/patterns.go` `stripAttribution`, tests only) matches Python `strip_attribution` on shared fixtures/selected oracle cases (2026-12-16, `go/sanitize_test.go`). Read-only non-wired Go rewrite-candidate planner (`go/rewrite_plan.go` `planMessageRewrites`, tests only) computes snapshot candidates with the same safe scan boundary and Python-oracle byte parity on disposable repos (2026-12-16, `go/rewrite_plan_test.go`). Read-only non-wired Go commit-object parser (`go/commit_object.go` `parseCommitObject`/`readCommitObject`, tests only) preserves header/message byte boundaries and proves message-only replacement keeps headers byte-identical with Python-oracle strip parity (2026-12-16, `go/commit_object_test.go`). Experimental non-wired isolated-staging commit-object rewrite helper (`go/commit_object_rewrite.go`, tests only) builds message-only rewritten commit bytes and stores/verifies candidate objects in a disposable staging repo (no source/ref mutation) with Python-oracle strip parity (2026-12-16, `go/commit_object_rewrite_test.go`). Experimental non-wired isolated-staging linear rewrite-map prototype (`go/rewrite_map.go` `planLinearRewriteMap`, tests only) remaps single-parent chains in topo order with Python-oracle strip parity and fail-closed merge handling (2026-12-16, `go/rewrite_map_test.go`). | No Python-free rewrite implementation exists (message-mapping/candidate-planning/commit-object-parse/isolated-candidate-object-construction/linear-parent-remap parity only; no full graph/merge/tag/ref-update/publish). Need reviewed design + exhaustive fixtures, then Go runtime path with no Python/filter-repo/callback, plus supported-platform packaging/install proof. |
+| Python-free endpoint | Grounding only: Python is supported path (`src/ai_repo_sanitize/*`, `scripts/*`, canonical gate). Go rewrite is experimental and still delegates to `git-filter-repo` + embedded Python callback (`go/rewrite.go`, `go/patterns.go`). Experimental non-wired Go message-mapping prototype (`go/patterns.go` `stripAttribution`, tests only) matches Python `strip_attribution` on shared fixtures/selected oracle cases (2026-12-16, `go/sanitize_test.go`). Read-only non-wired Go rewrite-candidate planner (`go/rewrite_plan.go` `planMessageRewrites`, tests only) computes snapshot candidates with the same safe scan boundary and Python-oracle byte parity on disposable repos (2026-12-16, `go/rewrite_plan_test.go`). Read-only non-wired Go commit-object parser (`go/commit_object.go` `parseCommitObject`/`readCommitObject`, tests only) preserves header/message byte boundaries and proves message-only replacement keeps headers byte-identical with Python-oracle strip parity (2026-12-16, `go/commit_object_test.go`). Experimental non-wired isolated-staging commit-object rewrite helper (`go/commit_object_rewrite.go`, tests only) builds message-only rewritten commit bytes and stores/verifies candidate objects in a disposable staging repo (no source/ref mutation) with Python-oracle strip parity (2026-12-16, `go/commit_object_rewrite_test.go`). Experimental non-wired isolated-staging rewrite-map prototype (`go/rewrite_map.go` `planRewriteMap`, `planLinearRewriteMap` alias, tests only) remaps parent chains (including 2-parent merges; parent order preserved) in topo order with Python-oracle strip parity (2026-12-16, `go/rewrite_map_test.go`). | No Python-free rewrite implementation exists (message-mapping/candidate-planning/commit-object-parse/isolated-candidate-object-construction/linear+2-parent-merge parent-remap parity only; no octopus-merge fixture proof/full graph/tag/ref-update/publish). Need reviewed design + exhaustive fixtures, then Go runtime path with no Python/filter-repo/callback, plus supported-platform packaging/install proof. |
 | Snapshot boundary | Python scan refuses replacement refs, disables replacement lookup, captures commit IDs via `rev-list --all --no-replace-objects`, raw-checks objects (NUL/malformed/invalid UTF-8 paths hardened), scans exact snapshot (`--no-walk=unsorted --stdin`), requires required tip present (`src/ai_repo_sanitize/git_utils.py`). Tests: malformed/NUL/invalid-UTF-8 scan/preview/git-output cases (`tests/test_integration.py` MalformedEncodingTest etc.), branch-moved-after-capture snapshot behavior, residual scan bound to verified tip (`tests/test_integration.py`). Go has parallel raw/NUL/refusal behavior and tests. | No atomic namespace-freeze proof. Object/replacement-object visibility at internal timings, concurrent ref transactions, crash/interruption between capture and verification/publish not proven. Go/Python differential parity for snapshot semantics still needed for cutover. |
 | Replacement discipline | Python/Go refuse existing replacement refs and disable replacement lookup; Python rewrite passes explicit refs + `--replace-refs update-no-add` and `GIT_NO_REPLACE_OBJECTS=1` (`src/ai_repo_sanitize/rewrite.py`, `go/rewrite.go`). Evidence: replacement-ref-added-during-filter fail-closed (Python `tests/test_integration.py::EndToEndRewriteTest::test_replacement_added_before_filter_is_not_published_or_lost`, Go `go/rewrite_failure_test.go`). | Replacement-object races at all timings, ref transaction races, and every internal Git read path during rewrite not exhaustively proven. Need fixture matrix for replacement creation at other boundaries and implementation-level audit for Python-free path. |
 | Ref namespace policy | All-ref residual scan and explicit ref handling exist. Python and Go now capture pre/post ref fingerprints (name->OID+symref) around filter-repo and fail closed on unexpected added/deleted/changed refs outside the enumerated rewrite-ref set or replacement refs (Python: `src/ai_repo_sanitize/rewrite.py`, `tests/test_integration.py::EndToEndRewriteTest::test_benign_ref_added_during_filter_is_refused`, `tests/test_integration.py::EndToEndRewriteTest::test_benign_ref_deleted_during_filter_is_refused`; Go: `go/rewrite.go`, `go/rewrite_failure_test.go::TestRewriteRejectsBenignRefAddedDuringFilter`, `go/rewrite_failure_test.go::TestRewriteRejectsBenignRefDeletedDuringFilter`). Disposable fail-closed injection evidence (Python): normal branch ref, tag ref, note ref, remote-tracking ref, custom keep-around ref injected during filter (`tests/test_integration.py` cases named `..._ref_added_during_filter_is_not_published_or_lost`); corrupted injected loose object fails closed. Contract records cases (`docs/reference/go-migration-contract.md` SCAN-01/RW-02). | OID changes to existing allowed refs during rewrite are permitted by design; benign non-attributed OID changes to existing allowed refs, concurrent ref transactions, post-fingerprint/pre-publish races, custom namespaces not fixtured, full namespace freeze, real-remote behavior unproven. |

@@ -17,13 +17,13 @@ type RewriteMapEntry struct {
 	ParentsChanged bool
 }
 
-// planLinearRewriteMap computes an isolated staging rewrite map for a linear
-// (single-parent/zero-parent) commit history snapshot. It reads source commits
-// in topological oldest->newest order, remaps parent headers when ancestors
-// changed, strips attribution from messages when needed, and writes only
-// candidate commit objects to stagingDir. It performs no source ref updates and
-// does not invoke git-filter-repo.
-func planLinearRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string]string, error) {
+// planRewriteMap computes an isolated staging rewrite map for a commit-history
+// snapshot. It reads source commits in topological oldest->newest order, remaps
+// parent headers (including merge commits) when ancestors changed, strips
+// attribution from messages when needed, and writes only candidate commit
+// objects to stagingDir. It performs no source ref updates and does not invoke
+// git-filter-repo.
+func planRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string]string, error) {
 	if err := requireRepo(sourceDir); err != nil {
 		return nil, nil, err
 	}
@@ -45,19 +45,11 @@ func planLinearRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[
 		if err != nil {
 			return nil, nil, fmt.Errorf("commit %s: %w", sha, err)
 		}
-		if len(parents) > 1 {
-			return nil, nil, fmt.Errorf("commit %s: merge commits are unsupported by experimental linear rewrite map", sha)
-		}
 		headers := append([]byte(nil), obj.Headers...)
 		parentsChanged := false
-		if len(parents) == 1 {
-			parent := parents[0]
+		for _, parent := range parents {
 			mapped, ok := oldToNew[parent]
 			if !ok {
-				// Parent not rewritten; but it must exist in processed snapshot.
-				// If we haven't seen it, fail closed (snapshot/order issue).
-				// A parent may be unchanged and thus absent from oldToNew; treat as identity.
-				// To distinguish "not seen" from "seen but unchanged", track seen.
 				return nil, nil, fmt.Errorf("commit %s: parent %s missing from rewrite map (snapshot/order mismatch)", sha, parent)
 			}
 			if mapped != parent {
@@ -85,6 +77,12 @@ func planLinearRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[
 		})
 	}
 	return entries, oldToNew, nil
+}
+
+// planLinearRewriteMap is a compatibility alias for the experimental
+// isolated-staging rewrite-map prototype. It now supports merge commits.
+func planLinearRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string]string, error) {
+	return planRewriteMap(sourceDir, stagingDir)
 }
 
 func commitParents(headers []byte) ([]string, error) {

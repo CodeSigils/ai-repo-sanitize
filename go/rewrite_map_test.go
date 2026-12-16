@@ -120,22 +120,165 @@ func TestPlanLinearRewriteMapRemapsParentAndPreservesMetadata(t *testing.T) {
 	}
 }
 
-func TestPlanLinearRewriteMapFailsClosedOnMergeCommit(t *testing.T) {
+func TestPlanRewriteMapRemapsMergeParentsAndPreservesMetadata(t *testing.T) {
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")
 	runGit(t, src, "config", "user.name", "Test")
 	runGit(t, src, "config", "user.email", "t@example.com")
 	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	root := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
 	runGit(t, src, "checkout", "-b", "side")
-	runGit(t, src, "commit", "--allow-empty", "-m", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	side := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "main clean")
+	mainTip := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "merge", "--no-ff", "-m", "merge clean", "side")
+	merge := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	beforeRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
+	staging := initStagingRepo(t)
+
+	entries, oldToNew, err := planRewriteMap(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 4 {
+		t.Fatalf("entries=%d want 4: %+v", len(entries), entries)
+	}
+	byOld := map[string]RewriteMapEntry{}
+	for _, e := range entries {
+		byOld[e.OldSHA] = e
+	}
+	if byOld[root].Changed || byOld[root].NewSHA != root {
+		t.Fatalf("root should be unchanged: %+v", byOld[root])
+	}
+	if byOld[mainTip].Changed || byOld[mainTip].NewSHA != mainTip {
+		t.Fatalf("main tip should be unchanged: %+v", byOld[mainTip])
+	}
+	if !byOld[side].Changed || !byOld[side].MessageChanged || byOld[side].ParentsChanged {
+		t.Fatalf("side should be message-changed only: %+v", byOld[side])
+	}
+	sideObj, err := readCommitObject(staging, byOld[side].NewSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideSource, err := readCommitObject(src, side)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sideObj.Headers, sideSource.Headers) {
+		t.Fatalf("side headers changed\n got: %q\nwant: %q", sideObj.Headers, sideSource.Headers)
+	}
+	py := exec.Command("python3", "-c", "import sys; sys.path.insert(0,'../src'); from ai_repo_sanitize.patterns import strip_attribution; sys.stdout.buffer.write(strip_attribution(bytes.fromhex(sys.argv[1])))", hex.EncodeToString(sideSource.Message))
+	wantSide, err := py.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sideObj.Message, wantSide) {
+		t.Fatalf("side message mismatch vs python\n got: %q\nwant: %q", sideObj.Message, wantSide)
+	}
+
+	mergeEntry := byOld[merge]
+	if !mergeEntry.Changed || mergeEntry.MessageChanged || !mergeEntry.ParentsChanged {
+		t.Fatalf("merge should be parent-changed only: %+v", mergeEntry)
+	}
+	mergeObj, err := readCommitObject(staging, mergeEntry.NewSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeSource, err := readCommitObject(src, merge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(mergeObj.Message, mergeSource.Message) {
+		t.Fatalf("merge message should be preserved\n got: %q\nwant: %q", mergeObj.Message, mergeSource.Message)
+	}
+	parents, err := commitParents(mergeObj.Headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantParents := []string{mainTip, byOld[side].NewSHA}
+	if len(parents) != 2 || parents[0] != wantParents[0] || parents[1] != wantParents[1] {
+		t.Fatalf("merge parents not remapped/preserved order: got %#v want %#v", parents, wantParents)
+	}
+	// Only the remapped parent line differs.
+	wantMergeHeaders := replaceCommitParent(mergeSource.Headers, side, byOld[side].NewSHA)
+	if !bytes.Equal(mergeObj.Headers, wantMergeHeaders) {
+		t.Fatalf("merge headers mismatch\n got: %q\nwant: %q", mergeObj.Headers, wantMergeHeaders)
+	}
+	if oldToNew[merge] != mergeEntry.NewSHA {
+		t.Fatalf("oldToNew missing merge mapping: %#v", oldToNew)
+	}
+
+	afterRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
+	if afterRefs != beforeRefs {
+		t.Fatalf("source refs changed\nbefore: %q\nafter: %q", beforeRefs, afterRefs)
+	}
+	stagingRefs := strings.TrimSpace(runGit(t, staging, "for-each-ref", "--format=%(refname) %(objectname)"))
+	if stagingRefs != "" {
+		t.Fatalf("staging refs changed: %q", stagingRefs)
+	}
+	if err := exec.Command("git", "-C", src, "cat-file", "-e", mergeEntry.NewSHA+"^{commit}").Run(); err == nil {
+		t.Fatalf("source unexpectedly contains rewritten merge object")
+	}
+}
+
+func TestPlanRewriteMapStripsMergeMessageAndRemapsParents(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+
+	runGit(t, src, "checkout", "-b", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	side := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
 	runGit(t, src, "checkout", "master")
 	runGit(t, src, "commit", "--allow-empty", "-m", "main")
-	runGit(t, src, "merge", "--no-ff", "-m", "merge", "side")
+	mainTip := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "merge", "--no-ff", "-m", "merge\n\nCo-authored-by: Codex <noreply@openai.com>", "side")
+	merge := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
 
 	staging := initStagingRepo(t)
-	_, _, err := planLinearRewriteMap(src, staging)
-	if err == nil || !strings.Contains(err.Error(), "merge commits are unsupported") {
-		t.Fatalf("expected merge fail-closed error, got %v", err)
+	entries, _, err := planRewriteMap(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byOld := map[string]RewriteMapEntry{}
+	for _, e := range entries {
+		byOld[e.OldSHA] = e
+	}
+	mergeEntry := byOld[merge]
+	if !mergeEntry.Changed || !mergeEntry.MessageChanged || !mergeEntry.ParentsChanged {
+		t.Fatalf("merge should be message+parent changed: %+v", mergeEntry)
+	}
+	mergeObj, err := readCommitObject(staging, mergeEntry.NewSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeSource, err := readCommitObject(src, merge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parents, _ := commitParents(mergeObj.Headers)
+	wantParents := []string{mainTip, byOld[side].NewSHA}
+	if len(parents) != 2 || parents[0] != wantParents[0] || parents[1] != wantParents[1] {
+		t.Fatalf("merge parents wrong: got %#v want %#v", parents, wantParents)
+	}
+	if bytes.Contains(bytes.ToLower(mergeObj.Message), []byte("co-authored-by: codex")) {
+		t.Fatalf("merge attribution not stripped: %q", mergeObj.Message)
+	}
+	py := exec.Command("python3", "-c", "import sys; sys.path.insert(0,'../src'); from ai_repo_sanitize.patterns import strip_attribution; sys.stdout.buffer.write(strip_attribution(bytes.fromhex(sys.argv[1])))", hex.EncodeToString(mergeSource.Message))
+	want, err := py.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(mergeObj.Message, want) {
+		t.Fatalf("merge message mismatch vs python\n got: %q\nwant: %q", mergeObj.Message, want)
 	}
 }
 
