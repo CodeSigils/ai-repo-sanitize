@@ -567,6 +567,19 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("inline-markdown-link-url-extracted", func(t *testing.T) {
+		root := t.TempDir()
+		content := "See [link](" + server.URL + "/ok) for details.\n"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "  [ok] README.md: " + server.URL + "/ok\nverify-urls: PASS (1 unique URLs reachable)\n"
+		if exits != 0 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching pass; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
+		}
+	})
+
 	t.Run("angle-bracket-url-extracted", func(t *testing.T) {
 		root := t.TempDir()
 		content := "See <" + server.URL + "/ok> for details.\n"

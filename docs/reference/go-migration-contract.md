@@ -150,7 +150,7 @@ pass case (no links in scanned docs), redirect
 (301/302/303/307/308) URL pass cases, HEAD 405/501 to GET fallback cases, mixed Markdown and bare URLs
 with a duplicate and an ignored inline-code URL, fenced-code-block URLs
 ignored while a reachable URL outside the fence is checked (backtick and tilde
-fences, and an unclosed fence), an indented 4-space code-block URL extracted (current parity; not treated as fenced/ignored), an angle-bracket autolink URL (`<https://...>`) extracted, a reference-style link definition URL (`[ref]: https://...`) extracted, unreachable HTTP
+fences, and an unclosed fence), an indented 4-space code-block URL extracted (current parity; not treated as fenced/ignored), an inline markdown link URL (`[text](https://...)`) extracted, an angle-bracket autolink URL (`<https://...>`) extracted, a reference-style link definition URL (`[ref]: https://...`) extracted, unreachable HTTP
 400/401/403/404/410/429/500/502/503/504 failure cases, an invalid-UTF-8
 unreadable-doc failure case, and invalid-argument exit-code parity (`--root`;
 Python `--root` added for fixture targeting, defaulting to the script
