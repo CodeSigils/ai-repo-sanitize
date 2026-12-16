@@ -3,7 +3,6 @@ package sanitize
 import (
 	"fmt"
 	"os/exec"
-	"sort"
 	"strings"
 )
 
@@ -85,21 +84,14 @@ func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRe
 	if err != nil {
 		return nil, err
 	}
-	branches := make([]string, 0, len(refs))
-	for name, info := range refs {
-		if strings.HasPrefix(name, "refs/heads/") {
-			if info.symref != "" {
-				return nil, fmt.Errorf("symbolic branch ref is unsupported: %s", name)
-			}
-			branches = append(branches, name)
-			continue
-		}
-		return nil, fmt.Errorf("unsupported ref present for branch-only staging rewrite: %s", name)
+	scope := classifyRefScope(refs)
+	if scope.HasUnsupported {
+		return nil, fmt.Errorf("unsupported ref scope for branch-only staging rewrite: %s", scope.UnsupportedSummary())
 	}
+	branches := append([]string{}, scope.Branches...)
 	if len(branches) == 0 {
 		return nil, fmt.Errorf("no local branch refs found")
 	}
-	sort.Strings(branches)
 
 	cmd := exec.Command("git", "clone", "--quiet", "--no-hardlinks", "--", sourceDir, stagingDir)
 	out, err := cmd.CombinedOutput()

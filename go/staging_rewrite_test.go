@@ -323,7 +323,7 @@ func TestRewriteAllBranchesInStagingCloneFailsClosedOnTagRef(t *testing.T) {
 	beforeRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
 	staging := filepath.Join(t.TempDir(), "staging")
 	_, err := rewriteAllBranchesInStagingClone(src, staging)
-	if err == nil || !strings.Contains(err.Error(), "unsupported ref present") {
+	if err == nil || !strings.Contains(err.Error(), "unsupported ref scope") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	afterRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
@@ -342,7 +342,7 @@ func TestRewriteAllBranchesInStagingCloneFailsClosedOnRemoteTrackingRef(t *testi
 	runGit(t, src, "update-ref", "refs/remotes/origin/master", head)
 	staging := filepath.Join(t.TempDir(), "staging")
 	_, err := rewriteAllBranchesInStagingClone(src, staging)
-	if err == nil || !strings.Contains(err.Error(), "unsupported ref present") {
+	if err == nil || !strings.Contains(err.Error(), "unsupported ref scope") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
