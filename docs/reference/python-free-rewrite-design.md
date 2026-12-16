@@ -638,7 +638,10 @@ may have changed; verify before retry); `AnalyzeRewriteScope` derives counts fro
 traversal and refuses detectable ref drift. A read-only exported preflight
 (`PlanLocalBranchApplyPreflight`, non-wired) reports planned/changed/unchanged branch
 updates from the same snapshot-bound plan; disposable tests prove it makes no ref
-changes and fails closed on snapshot drift/incomplete scope. This does **not** prove
+changes and fails closed on snapshot drift/incomplete scope. `PreflightLocalBranchRewrite`
+(non-wired) composes snapshot + temporary staging-clone rewrite + preflight report for
+library-only dry-run evidence (temp staging only; no source ref/object mutation), and
+fails closed on unsupported ref scope. This does **not** prove
 publish/lease binding, remote behavior, crash/power-loss boundaries, new-ref-creation
 freezing, concurrent writers beyond tested CAS cases, or cutover safety.
 

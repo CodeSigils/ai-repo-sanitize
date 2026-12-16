@@ -2,6 +2,7 @@ package sanitize
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 )
@@ -221,4 +222,25 @@ func PlanLocalBranchApplyPreflight(sourceDir, stagingDir string, results []Stagi
 	sort.Strings(out.ChangedBranches)
 	sort.Strings(out.UnchangedBranches)
 	return out, nil
+}
+
+// PreflightLocalBranchRewrite is a read-only end-to-end preflight: it captures a
+// source ref snapshot, performs staging rewrite planning in a temporary clone,
+// and returns a local-apply preflight summary. It does not mutate source refs or
+// source objects; temporary staging data is removed on return. Experimental, non-wired.
+func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) {
+	before, err := refFingerprint(sourceDir)
+	if err != nil {
+		return LocalApplyPreflight{}, err
+	}
+	stagingDir, err := os.MkdirTemp("", "ai-repo-sanitize-preflight-*")
+	if err != nil {
+		return LocalApplyPreflight{}, fmt.Errorf("create temp staging dir: %w", err)
+	}
+	defer os.RemoveAll(stagingDir)
+	results, err := rewriteAllBranchesInStagingClone(sourceDir, stagingDir)
+	if err != nil {
+		return LocalApplyPreflight{}, err
+	}
+	return PlanLocalBranchApplyPreflight(sourceDir, stagingDir, results, before)
 }

@@ -631,3 +631,48 @@ func TestPlanLocalBranchApplyPreflightFailsClosedOnRefDrift(t *testing.T) {
 		t.Fatalf("expected snapshot mismatch, got: %v", err)
 	}
 }
+
+func TestPreflightLocalBranchRewriteIsReadOnly(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "feature")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "clean")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre, err := PreflightLocalBranchRewrite(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pre.TotalUpdates != 2 || len(pre.ChangedBranches) != 1 || pre.ChangedBranches[0] != "feature" {
+		t.Fatalf("unexpected preflight: %+v", pre)
+	}
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Fatalf("source ref changed by preflight: %s", k)
+		}
+	}
+}
+
+func TestPreflightLocalBranchRewriteFailsClosedOnUnsupportedTag(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "tag", "v1")
+	_, err := PreflightLocalBranchRewrite(src)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "unsupported") {
+		t.Fatalf("expected unsupported ref error, got: %v", err)
+	}
+}
