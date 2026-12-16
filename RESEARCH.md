@@ -25,6 +25,12 @@ contract changes.
   fixtures and the existing migration contract, in
   [Go quality standard](docs/reference/go-quality-standard.md). This does not
   change the canonical gate or approve cutover.
+  [Go cancellation guidance](https://go.dev/doc/database/cancel-operations)
+  describes propagating cancellation and releasing context resources; locally,
+  mutation boundaries also require explicit ambiguous-outcome handling.
+  [Go security best practices](https://go.dev/doc/security/best-practices)
+  recommend vulnerability scanning. Local decision: evaluate `govulncheck`
+  with tool ownership and an update process before requiring it as a gate.
 
 - **Go URL verifier connection refusal (2026-12-16):** A local bound,
   non-listening socket produced `URLError` in Python and a transport error in

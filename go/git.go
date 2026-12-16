@@ -32,20 +32,16 @@ func git(dir string, args ...string) ([]byte, error) {
 func isLinkedWorktree(dir string) (bool, error) {
 	gitDirOut, err := git(dir, "rev-parse", "--git-dir")
 	if err != nil {
-		return false, nil
+		return false, fmt.Errorf("cannot determine git dir: %w", err)
 	}
 	commonOut, err := git(dir, "rev-parse", "--git-common-dir")
 	if err != nil {
-		info, statErr := os.Stat(filepath.Join(dir, ".git"))
-		if statErr != nil {
-			return false, nil
-		}
-		return !info.IsDir(), nil
+		return false, fmt.Errorf("cannot determine git common dir: %w", err)
 	}
 	gitDir := strings.TrimSpace(string(gitDirOut))
 	commonDir := strings.TrimSpace(string(commonOut))
 	if gitDir == "" || commonDir == "" {
-		return false, nil
+		return false, fmt.Errorf("git dir metadata is empty")
 	}
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(dir, gitDir)
@@ -61,7 +57,7 @@ func isLinkedWorktree(dir string) (bool, error) {
 func hasObjectAlternates(dir string) (bool, error) {
 	out, err := git(dir, "rev-parse", "--git-path", "objects/info/alternates")
 	if err != nil {
-		return false, nil
+		return false, fmt.Errorf("cannot determine alternates path: %w", err)
 	}
 	rel := strings.TrimSpace(string(out))
 	if rel == "" {
@@ -76,7 +72,7 @@ func hasObjectAlternates(dir string) (bool, error) {
 		if os.IsNotExist(err) {
 			return false, nil
 		}
-		return true, nil
+		return false, fmt.Errorf("cannot read alternates file %s: %w", path, err)
 	}
 	for _, line := range strings.Split(string(content), "\n") {
 		if strings.TrimSpace(line) != "" {
@@ -90,7 +86,7 @@ func hasEnvObjectAlternates() bool {
 	return strings.TrimSpace(os.Getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES")) != ""
 }
 
-func hasPartialClone(dir string) bool {
+func hasPartialClone(dir string) (bool, error) {
 	checks := [][]string{
 		{"config", "--local", "--get", "extensions.partialclone"},
 		{"config", "--local", "--get-regexp", `^remote\..*\.promisor$`},
@@ -98,12 +94,20 @@ func hasPartialClone(dir string) bool {
 	}
 	for _, args := range checks {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
 		out, err := cmd.Output()
-		if err == nil && strings.TrimSpace(string(out)) != "" {
-			return true
+		if err != nil {
+			if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+				continue // key absent
+			}
+			return false, fmt.Errorf("cannot determine partial-clone configuration (%s): %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		}
+		if strings.TrimSpace(string(out)) != "" {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func requireSupportedObjectFormat(dir string) error {
@@ -147,7 +151,11 @@ func requireRepo(dir string) error {
 	if alternates {
 		return fmt.Errorf("repository with object alternates is not supported: %s", dir)
 	}
-	if hasPartialClone(dir) {
+	partial, err := hasPartialClone(dir)
+	if err != nil {
+		return fmt.Errorf("cannot determine partial-clone configuration: %w", err)
+	}
+	if partial {
 		return fmt.Errorf("partial clone / promisor remote is not supported: %s", dir)
 	}
 	return nil

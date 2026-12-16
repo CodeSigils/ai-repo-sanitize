@@ -63,13 +63,17 @@ class RewriteReport:
 
 def _is_linked_worktree(work: Path) -> bool:
     git_dir = git_utils.git(work, "rev-parse", "--git-dir", check=False)
+    if git_dir.returncode != 0:
+        raise PipelineError(f"cannot determine git dir: {work}: {git_dir.stderr.strip()}")
     common_dir = git_utils.git(work, "rev-parse", "--git-common-dir", check=False)
-    if git_dir.returncode != 0 or common_dir.returncode != 0:
-        return False
+    if common_dir.returncode != 0:
+        raise PipelineError(
+            f"cannot determine git common dir: {work}: {common_dir.stderr.strip()}"
+        )
     git_dir_text = git_dir.stdout.strip()
     common_dir_text = common_dir.stdout.strip()
     if not git_dir_text or not common_dir_text:
-        return False
+        raise PipelineError(f"git dir metadata is empty: {work}")
     return (work / git_dir_text).resolve() != (work / common_dir_text).resolve()
 
 
@@ -79,7 +83,9 @@ def _has_object_alternates(work: Path) -> bool:
         work, "rev-parse", "--git-path", "objects/info/alternates", check=False
     )
     if raw.returncode != 0:
-        return False
+        raise PipelineError(
+            f"cannot determine alternates path: {work}: {raw.stderr.strip()}"
+        )
     rel = raw.stdout.strip()
     if not rel:
         return False
@@ -88,8 +94,10 @@ def _has_object_alternates(work: Path) -> bool:
         path = (work / path).resolve()
     try:
         content = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return path.exists()
+    except OSError as err:
+        if isinstance(err, FileNotFoundError):
+            return False
+        raise PipelineError(f"cannot read alternates file {path}: {err}") from err
     return any(line.strip() for line in content.splitlines())
 
 
@@ -101,32 +109,38 @@ def _has_env_object_alternates() -> bool:
 def _has_partial_clone(work: Path) -> bool:
     """Return True when local config indicates a partial clone/promisor remote."""
     checks = [
-        git_utils.git(
-            work,
+        (
             "config",
             "--local",
             "--get",
             "extensions.partialclone",
-            check=False,
         ),
-        git_utils.git(
-            work,
+        (
             "config",
             "--local",
             "--get-regexp",
             r"^remote\..*\.promisor$",
-            check=False,
         ),
-        git_utils.git(
-            work,
+        (
             "config",
             "--local",
             "--get-regexp",
             r"^remote\..*\.partialclonefilter$",
-            check=False,
         ),
     ]
-    return any(result.returncode == 0 and result.stdout.strip() for result in checks)
+    for args in checks:
+        result = git_utils.git(work, *args, check=False)
+        if result.returncode == 0:
+            if result.stdout.strip():
+                return True
+            continue
+        if result.returncode == 1:
+            continue  # key absent
+        raise PipelineError(
+            f"cannot determine partial-clone configuration: {work}: "
+            f"git {' '.join(args)} failed ({result.returncode}): {result.stderr.strip()}"
+        )
+    return False
 
 
 def _require_supported_object_format(work: Path) -> None:
