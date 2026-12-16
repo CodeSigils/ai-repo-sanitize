@@ -369,6 +369,23 @@ class PublishTests(unittest.TestCase):
         )
         self.assertEqual(scratch.returncode, 0)
 
+    def test_nudge_reports_retained_scratch_when_restore_after_wait_fails(self) -> None:
+        with (
+            mock.patch.object(
+                platform, "_gh_api", side_effect=[None, RuntimeError("restore")]
+            ) as api,
+            mock.patch.object(platform.time, "sleep"),
+            self.assertRaisesRegex(GitError, "restore default branch.*scratch branch retained"),
+        ):
+            platform.toggle_default_branch(self.work, "owner", "repo", "master")
+        self.assertEqual(api.call_count, 2)
+        self.assertIn("default_branch=master", api.call_args_list[1].args[0])
+        scratch = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "--verify",
+             "refs/heads/refresh/sidebar-flush"], capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(scratch.returncode, 0)
+
     def test_nudge_does_not_delete_concurrently_advanced_scratch(self) -> None:
         _git(self.work, "commit", "--allow-empty", "-m", "future")
         advanced = subprocess.run(

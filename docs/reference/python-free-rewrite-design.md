@@ -107,6 +107,11 @@ complete rewrite protocol.
 
 ### Recovery/discard actions by phase marker (Python oracle, recorded 2026-12-15)
 
+Python and Go report that the scratch branch is retained when restoring the
+default branch after the nudge wait fails. Disposable/mock evidence:
+`tests/test_platform.py::PublishTests::test_nudge_reports_retained_scratch_when_restore_after_wait_fails`
+and `go/nudge_test.go::TestNudgeRecovery`; real GitHub behavior is not established.
+
 Marker file (backup-using rewrite runs only): `<backup>.rewrite-state.json` (atomic JSON, `version:1`). No automated restore/recovery CLI command exists; actions below are operator procedures. Never retry publish automatically after an ambiguous/interrupted push.
 
 | Marker phase | Meaning | Required operator action |

@@ -239,6 +239,13 @@ def toggle_default_branch(
             print(f"cache nudge: default branch is {_REFRESH_BRANCH}; waiting {sleep_s}s")
             time.sleep(sleep_s)
         finally:
-            _gh_api(["-X", "PATCH", f"/repos/{owner}/{repo}", "-f", f"default_branch={branch}"])
+            try:
+                _gh_api(
+                    ["-X", "PATCH", f"/repos/{owner}/{repo}", "-f", f"default_branch={branch}"]
+                )
+            except BaseException as restore_error:
+                raise GitError(
+                    f"could not restore default branch; scratch branch retained: {restore_error}"
+                ) from restore_error
             remove_scratch()
             print("cache nudge: default branch restored and scratch branch deleted")

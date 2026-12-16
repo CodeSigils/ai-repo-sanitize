@@ -280,6 +280,15 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Cache-nudge restore failure after wait (2026-12-16, disposable local
+    fixture)** — After a mocked successful default-branch switch, a mocked
+    restore failure left the scratch ref on a local bare remote. Python now
+    reports both the restore failure and that the scratch branch is retained,
+    consistent with Go's existing nudge error. Evidence:
+    `tests/test_platform.py::PublishTests::test_nudge_reports_retained_scratch_when_restore_after_wait_fails`
+    and `go/nudge_test.go::TestNudgeRecovery` (restore-failure case). The fixture
+    does not establish actual GitHub behavior or concurrent default changes.
+
   - **Post-push marker write failure (2026-12-16, disposable local fixtures)**
     — A wrapper let a push to a local bare remote succeed, then obstructed the
     temporary marker path before returning success. Both implementations stopped
