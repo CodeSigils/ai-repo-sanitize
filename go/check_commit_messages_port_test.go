@@ -191,4 +191,28 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("exit mismatch python=%d go=%d", pyExit, goExit)
 		}
 	})
+
+	t.Run("base-without-head-exit-code", func(t *testing.T) {
+		root := initCommitRepo(t)
+		pyExit, _ := runCommitMessages(t, root, pyEnv, python, script, "--base", "HEAD")
+		goExit, _ := runCommitMessages(t, root, nil, bin, "--base", "HEAD")
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d", pyExit, goExit)
+		}
+	})
+
+	t.Run("missing-message-file-read-error", func(t *testing.T) {
+		dir := t.TempDir()
+		missing := filepath.Join(dir, "nope.txt")
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", missing)
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", missing)
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		for _, needle := range []string{"could not read messages", "no such file or directory"} {
+			if !strings.Contains(strings.ToLower(pyOut), needle) || !strings.Contains(strings.ToLower(goOut), needle) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", needle, pyOut, goOut)
+			}
+		}
+	})
 }
