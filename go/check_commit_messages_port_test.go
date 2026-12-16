@@ -269,4 +269,34 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("message-file-crlf-and-no-final-newline-pass", func(t *testing.T) {
+		dir := t.TempDir()
+		crlf := filepath.Join(dir, "crlf.txt")
+		if err := os.WriteFile(crlf, []byte("fix: thing\r\n\r\nwhat: x\r\nwhy: y\r\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", crlf)
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", crlf)
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("crlf exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 1 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("crlf output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+
+		noNL := filepath.Join(dir, "nonl.txt")
+		if err := os.WriteFile(noNL, []byte("fix: thing\n\nwhat: x\nwhy: y"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, pyOut = runCommitMessages(t, dir, pyEnv, python, script, "--message-file", noNL)
+		goExit, goOut = runCommitMessages(t, dir, nil, bin, "--message-file", noNL)
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("no-final-newline exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("no-final-newline output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
 }
