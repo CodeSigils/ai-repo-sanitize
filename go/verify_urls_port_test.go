@@ -554,6 +554,19 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("unclosed-fence-url-ignored", func(t *testing.T) {
+		root := t.TempDir()
+		content := "```\n" + server.URL + "/missing\n\nThis URL is inside an unclosed fence.\n"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "verify-urls: PASS (0 unique URLs reachable)\n"
+		if exits != 0 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching pass; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
+		}
+	})
+
 	t.Run("invalid-arg-exit-code", func(t *testing.T) {
 		python := exec.Command("python3", pythonScript, "--bogus")
 		pyOut, pyErr := python.CombinedOutput()
