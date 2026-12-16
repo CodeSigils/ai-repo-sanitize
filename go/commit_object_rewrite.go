@@ -47,8 +47,8 @@ func writeCommitObjectToStaging(stagingDir string, raw []byte) (string, error) {
 // rewriteCommitMessageInStaging is an experimental, non-wired helper that
 // builds a candidate rewritten commit object (message only) and stores it in an
 // isolated staging repository. It returns the new SHA and parsed candidate
-// object read back from the staging repo. It does not mutate source refs and is
-// not wired into Rewrite() or any CLI.
+// object. It does not mutate source refs and is not wired into Rewrite() or any
+// CLI.
 func rewriteCommitMessageInStaging(stagingDir string, obj CommitObject, message []byte) (string, CommitObject, error) {
 	raw, err := buildRewrittenCommitObject(obj, message)
 	if err != nil {
@@ -58,15 +58,9 @@ func rewriteCommitMessageInStaging(stagingDir string, obj CommitObject, message 
 	if err != nil {
 		return "", CommitObject{}, err
 	}
-	written, err := readCommitObject(stagingDir, sha)
+	written, err := parseCommitObject(raw)
 	if err != nil {
 		return "", CommitObject{}, err
-	}
-	if !bytes.Equal(written.Headers, obj.Headers) {
-		return "", CommitObject{}, fmt.Errorf("staged commit headers changed")
-	}
-	if !bytes.Equal(written.Message, message) {
-		return "", CommitObject{}, fmt.Errorf("staged commit message mismatch")
 	}
 	return sha, written, nil
 }

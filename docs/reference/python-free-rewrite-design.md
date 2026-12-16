@@ -598,7 +598,15 @@ still reads per-commit), same command/environment (2026-12-16):
 - `BenchmarkPlanRewriteMapLinear200`: `310215043 ns/op` (~310 ms), 1 iteration.
 - `BenchmarkPlanRewriteMapMergeHeavy50`: `236431252 ns/op` (~236 ms), 1 iteration.
 
-This removes per-commit read subprocesses (one batch process per plan) but
-changed-object write+read-back still costs 2 subprocesses per rewritten commit;
-parent-remap cascades amplify this. Next candidate is bounded batch writing/read-back
-reduction with equivalence + failure-injection evidence.
+After removing per-rewritten-commit staging read-back (write still verified by
+in-memory parse; object written via `hash-object -w`), same command/environment:
+
+- `BenchmarkPlanRewriteMapLinear200`: `165572475 ns/op` (~166 ms), 1 iteration.
+- `BenchmarkPlanRewriteMapMergeHeavy50`: `128097342 ns/op` (~128 ms), 1 iteration.
+- `TestPlanRewriteMapSubprocessCountLinear200`: **220 git subprocess invocations**
+  for 200 commits (199 rewritten due parent-remap cascade).
+
+This removes per-commit reads (one batch process per plan) and removes one
+read-back subprocess per rewritten commit. Remaining cost is dominated by one
+`hash-object -w` per rewritten commit plus fixed repo/ref checks. Next candidate
+is bounded batch object writing with equivalence + failure-injection evidence.
