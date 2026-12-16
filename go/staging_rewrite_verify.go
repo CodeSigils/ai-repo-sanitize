@@ -67,13 +67,15 @@ func verifyStagingRewriteResult(sourceDir, stagingDir string, result StagingRewr
 	if err != nil {
 		return fmt.Errorf("list staging reachable commits: %w", err)
 	}
+	reachableSHAs := strings.Fields(string(reachable))
+	stagingObjs, err := readCommitObjectsBatch(stagingDir, reachableSHAs)
+	if err != nil {
+		return fmt.Errorf("read staging commits: %w", err)
+	}
 	seen := map[string]bool{}
-	for _, sha := range strings.Fields(string(reachable)) {
+	for i, sha := range reachableSHAs {
 		seen[sha] = true
-		obj, err := readCommitObject(stagingDir, sha)
-		if err != nil {
-			return fmt.Errorf("read staging commit %s: %w", sha, err)
-		}
+		obj := stagingObjs[i]
 		if hasAttribution(obj.Message) {
 			return fmt.Errorf("attribution remains in rewritten commit %s", sha)
 		}

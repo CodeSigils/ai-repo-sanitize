@@ -47,3 +47,22 @@ func FuzzStripAttribution(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParseRefFingerprintOutput(f *testing.F) {
+	f.Add([]byte("refs/heads/master\x001111111111111111111111111111111111111111\x00\n"))
+	f.Add([]byte(""))
+	f.Add([]byte("refs/heads/a\x001111111111111111111111111111111111111111\x00\nrefs/tags/v1\x002222222222222222222222222222222222222222\x00\n"))
+	f.Fuzz(func(t *testing.T, out []byte) {
+		refs, err := parseRefFingerprintOutput(out)
+		if err != nil {
+			return
+		}
+		for name, info := range refs {
+			if name == "" {
+				t.Fatalf("empty ref name")
+			}
+			_ = info.oid
+			_ = info.symref
+		}
+	})
+}

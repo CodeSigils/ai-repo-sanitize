@@ -423,11 +423,7 @@ func Rewrite(p Plan) (Report, error) {
 
 type refInfo struct{ oid, symref string }
 
-func refFingerprint(dir string) (map[string]refInfo, error) {
-	out, err := git(dir, "--no-replace-objects", "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)")
-	if err != nil {
-		return nil, err
-	}
+func parseRefFingerprintOutput(out []byte) (map[string]refInfo, error) {
 	refs := map[string]refInfo{}
 	trimmed := strings.TrimRight(string(out), "\n")
 	if trimmed == "" {
@@ -441,6 +437,14 @@ func refFingerprint(dir string) (map[string]refInfo, error) {
 		refs[parts[0]] = refInfo{oid: parts[1], symref: parts[2]}
 	}
 	return refs, nil
+}
+
+func refFingerprint(dir string) (map[string]refInfo, error) {
+	out, err := git(dir, "--no-replace-objects", "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)")
+	if err != nil {
+		return nil, err
+	}
+	return parseRefFingerprintOutput(out)
 }
 
 func unexpectedRefChanges(before, after map[string]refInfo, allowed map[string]struct{}) []string {
