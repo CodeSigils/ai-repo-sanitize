@@ -16,6 +16,15 @@ contract changes.
 
 ## 2. Git and CI mechanics (empirically verified)
 
+- **Go URL verifier connection refusal (2026-12-16):** A local bound,
+  non-listening socket produced `URLError` in Python and a transport error in
+  Go. The Go port now maps only `ECONNREFUSED` to `URLError`; the differential
+  fixture `go/verify_urls_port_test.go::TestVerifyURLsPortMatchesPython`
+  compares output and exit status. Go's [`errors` documentation](https://pkg.go.dev/errors@go1.25.3)
+  and [`net.OpError` documentation](https://pkg.go.dev/net@go1.25.3#OpError.Unwrap)
+  describe error wrapping and unwrapping (checked 2026-12-16). Other network
+  error classifications and supported-platform parity remain unverified.
+
 - **git-filter-repo `--message-callback`**: receives `message` as bytes (possibly multi-line),
   must `return` new bytes; `import re` inside the callback works; `--dry-run` does NOT preview
   message-only rewrites (unknown new commit IDs) — preview comes from `git log --grep` instead.

@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"bufio"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -158,6 +159,42 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		want := "  [ok] README.md: " + url + "\nverify-urls: PASS (1 unique URLs reachable)\n"
 		if exits != 0 || pyOut != want || goOut != want {
 			t.Fatalf("expected matching pass; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
+		}
+	})
+
+	t.Run("connection-refused", func(t *testing.T) {
+		t.Setenv("NO_PROXY", "127.0.0.1")
+		t.Setenv("no_proxy", "127.0.0.1")
+		helper := exec.Command("python3", "-u", "-c", "import socket,sys; s=socket.socket(); s.bind(('127.0.0.1',0)); print(s.getsockname()[1],flush=True); sys.stdin.read()")
+		input, err := helper.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := helper.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := helper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = input.Close()
+			_ = helper.Wait()
+		})
+		port, err := bufio.NewReader(output).ReadString('\n')
+		if err != nil {
+			t.Fatalf("read reserved port: %v", err)
+		}
+		url := "http://127.0.0.1:" + strings.TrimSpace(port) + "/refused"
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(url+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "  - unreachable: " + url + " (URLError)\n" +
+			"  [FAIL] README.md: " + url + "\nverify-urls: FAIL (1 of 1 references unreachable)\n"
+		if exits != 101 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching failure; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
 		}
 	})
 

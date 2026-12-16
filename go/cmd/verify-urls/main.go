@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -108,6 +110,12 @@ func collect(root string) (map[string][]string, []string, error) {
 }
 
 func check(client *http.Client, url string) (bool, string) {
+	requestError := func(err error) string {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return "URLError"
+		}
+		return err.Error()
+	}
 	request := func(method string) (*http.Response, error) {
 		req, err := http.NewRequest(method, url, nil)
 		if err != nil {
@@ -122,7 +130,7 @@ func check(client *http.Client, url string) (bool, string) {
 			if attempt == 0 {
 				continue
 			}
-			return false, err.Error()
+			return false, requestError(err)
 		}
 		response.Body.Close()
 		if response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented {
@@ -135,7 +143,7 @@ func check(client *http.Client, url string) (bool, string) {
 	}
 	response, err := request("GET")
 	if err != nil {
-		return false, err.Error()
+		return false, requestError(err)
 	}
 	response.Body.Close()
 	if response.StatusCode >= 200 && response.StatusCode < 400 {
