@@ -334,3 +334,101 @@ func TestApplyStagingRewriteToSourceBranchesReportsUncertainWhenPostVerifyFails(
 		t.Fatalf("expected ref changed before post-verify failure: got %s want %s", got, results[0].NewTip)
 	}
 }
+
+func TestApplyStagingRewriteToSourceBranchesFailsWhenObjectTransferFails(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt staging so rewritten object cannot be read during transfer.
+	for _, res := range results {
+		for _, e := range res.Entries {
+			if e.OldSHA != e.NewSHA {
+				objPath := filepath.Join(staging, ".git", "objects", e.NewSHA[:2], e.NewSHA[2:])
+				if err := os.Remove(objPath); err != nil {
+					// loose object may be packed in rare cases; fall back to corrupting via wrapper below
+					_ = err
+				}
+			}
+		}
+	}
+	// Also make cat-file fail in staging as a deterministic failure injection.
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ \"${1:-}\" = \"-C\" ] && [ \"${2:-}\" = %s ] && [ \"${3:-}\" = \"cat-file\" ]; then echo 'injected transfer read failure' >&2; exit 1; fi\nexec %s \"$@\"\n", strconv.Quote(staging), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = applyStagingRewriteToSourceBranches(src, staging, results, before)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "refs may have changed") {
+		t.Fatalf("transfer failure should happen before ref mutation: %v", err)
+	}
+	// Source refs unchanged.
+	got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	if got != results[0].OldTip {
+		t.Fatalf("source changed on transfer failure: got %s want %s", got, results[0].OldTip)
+	}
+}
+
+func TestApplyStagingRewriteToSourceBranchesReportsUncertainWhenNewRefAppearsPostApply(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "applied")
+	// Let update-ref succeed, then create an unexpected new ref before post-verify reads refs.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = \"update-ref\" ]; then %s \"$@\"; rc=$?; if [ $rc -eq 0 ]; then : > %s; fi; exit $rc; fi; done\nif [ -f %s ]; then for a in \"$@\"; do if [ \"$a\" = \"for-each-ref\" ]; then %s -C %s update-ref refs/heads/sneaky %s >/dev/null 2>&1 || true; break; fi; done; fi\nexec %s \"$@\"\n",
+		strconv.Quote(realGit), strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(results[0].OldTip), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = applyStagingRewriteToSourceBranches(src, staging, results, before)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "refs may have changed") {
+		t.Fatalf("expected uncertain-state error, got: %v", err)
+	}
+	// Applied branch changed.
+	got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	if got != results[0].NewTip {
+		t.Fatalf("expected ref changed: got %s want %s", got, results[0].NewTip)
+	}
+}
