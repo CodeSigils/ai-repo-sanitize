@@ -87,12 +87,28 @@ func sameGitObjectStore(sourceDir, stagingDir string) (bool, error) {
 	return os.SameFile(srcObjects, dstObjects), nil
 }
 
-// Selected repository-routing overrides can make staging access unexpected
-// object stores or refs even when the Git common directories differ.
+// Selected repository-routing and config-injection overrides can make staging
+// access unexpected object stores, refs, or hook/filter configuration even when
+// the Git common directories differ.
 func requireIsolatedStagingEnvironment() error {
-	for _, name := range []string{"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+	for _, name := range []string{
+		"GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+		"GIT_COMMON_DIR",
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_INDEX_FILE",
+		"GIT_CONFIG_PARAMETERS",
+		"GIT_CONFIG_COUNT",
+	} {
 		if os.Getenv(name) != "" {
 			return fmt.Errorf("unsupported Git environment override for staging: %s", name)
+		}
+	}
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_") {
+			return fmt.Errorf("unsupported Git environment override for staging: %s", key)
 		}
 	}
 	return nil
