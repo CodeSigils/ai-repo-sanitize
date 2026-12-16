@@ -580,6 +580,19 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("reference-definition-url-extracted", func(t *testing.T) {
+		root := t.TempDir()
+		content := "[ref]: " + server.URL + "/ok\n\nSee [ref].\n"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "  [ok] README.md: " + server.URL + "/ok\nverify-urls: PASS (1 unique URLs reachable)\n"
+		if exits != 0 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching pass; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
+		}
+	})
+
 	t.Run("invalid-arg-exit-code", func(t *testing.T) {
 		python := exec.Command("python3", pythonScript, "--bogus")
 		pyOut, pyErr := python.CombinedOutput()
