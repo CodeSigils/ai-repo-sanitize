@@ -137,8 +137,8 @@ acceptance, Dependabot-authored bodyless range acceptance, conflicting-argument
 exit-code parity, missing-argument exit-code parity, base-without-head
 exit-code parity, head-without-base exit-code parity, missing message-file
 read-error parity (exit 2 with matching "could not read messages"/"no such file or directory" signals), bad-revision range read-error parity (exit 2 with matching "could not read messages"/"unknown revision" signals), message-file-directory read-error parity (exit 2 with matching "could not read messages"/"is a directory" signals), and range-outside-git-repo read-error parity (exit 2 with identical "could not read messages"/"not a git repository" output), CRLF/no-final-newline message-file pass parity, and UTF-8-BOM message-file pass parity (`go/check_commit_messages_port_test.go`).
-Argument-error text, unusual Unicode line separators, and other edge cases
-remain unverified. An experimental URL verifier at `go/cmd/verify-urls` has
+Argument-error text remains unverified. Unusual Unicode line separators (U+0085 NEL, U+2028, U+2029) differ by observed local probe (2026-12-16, message file with what/why separated by those separators): Python accepts (``splitlines()`` treats them as line breaks) while Go rejects as missing what/why paragraphs (newline handling normalizes only CRLF/LF); parity unestablished. Other edge cases remain unverified.
+An experimental URL verifier at `go/cmd/verify-urls` has
 offline tests for extraction, hidden files, HEAD-to-GET fallback, failures,
 and request retries. A differential fixture checks Unicode whitespace and
 line boundaries, including a fenced example. A Go differential test
