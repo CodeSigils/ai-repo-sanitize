@@ -645,7 +645,8 @@ changes and fails closed on snapshot drift/incomplete scope. `PreflightLocalBran
 composes this as a temp-staging library preflight intended to avoid source mutation,
 and `ai-repo-sanitize preflight --format text|json` exposes the same report as an
 experimental non-wired CLI evidence surface (CLI tests: JSON read-only success;
-unsupported tag/remote ref fail closed with exit 1 and no ref mutation).
+unsupported tag/remote ref fail closed with exit 1 and no ref mutation; blocked
+Git routing/config-injection env overrides fail closed with exit 1 and source refs unchanged).
 The staging clone avoids checkout and inherited templates, disables hooks on
 staging ref updates, and refuses selected repository-routing/config-injection
 environment overrides (`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,

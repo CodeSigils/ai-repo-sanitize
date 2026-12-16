@@ -326,3 +326,53 @@ func TestPreflightCommandNoAttributionAllUnchanged(t *testing.T) {
 		t.Fatalf("master changed: before=%s after=%s", beforeMaster, afterMaster)
 	}
 }
+
+func TestPreflightCommandFailsClosedOnBlockedGitEnv(t *testing.T) {
+	work := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q", "--initial-branch", "master")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "t@example.com")
+	git("config", "commit.gpgsign", "false")
+	git("commit", "--allow-empty", "-m", "root")
+	beforeMaster := strings.TrimSpace(string(mustGitOut(t, work, "rev-parse", "refs/heads/master")))
+
+	for _, envName := range []string{"GIT_OBJECT_DIRECTORY", "GIT_CONFIG_PARAMETERS"} {
+		t.Run(envName, func(t *testing.T) {
+			t.Setenv(envName, "/tmp/not-allowed")
+			var out strings.Builder
+			code := runWithOutput([]string{"preflight", "--path", work, "--format", "json"}, &out)
+			if code != 1 {
+				t.Fatalf("exit=%d out=%s", code, out.String())
+			}
+			if strings.Contains(out.String(), "\"command\":\"preflight\"") {
+				t.Fatalf("expected no preflight report on env refusal: %s", out.String())
+			}
+			// Verify ref unchanged using a git command without the blocked env var.
+			cmd := exec.Command("git", "-C", work, "rev-parse", "refs/heads/master")
+			var filtered []string
+			for _, e := range os.Environ() {
+				if strings.HasPrefix(e, envName+"=") {
+					continue
+				}
+				filtered = append(filtered, e)
+			}
+			cmd.Env = filtered
+			b, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("rev-parse after refusal: %v", err)
+			}
+			afterMaster := strings.TrimSpace(string(b))
+			if beforeMaster != afterMaster {
+				t.Fatalf("master changed: before=%s after=%s", beforeMaster, afterMaster)
+			}
+		})
+	}
+}
