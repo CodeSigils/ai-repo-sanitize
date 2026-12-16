@@ -280,6 +280,16 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Post-rewrite marker write failure (2026-12-16, disposable local fixtures)**
+    — A wrapper ran filter-repo and then obstructed the temporary marker path.
+    The attempted `rewritten-unverified` update failed after the local branch
+    changed; Python and Go stopped before push and retained `backup-ready` with
+    the original backup and remote tips. The obstruction was preserved.
+    Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_post_rewrite_marker_write_failure_preserves_previous_marker`
+    and `go/rewrite_state_test.go::TestPostRewriteMarkerWriteFailurePreservesPreviousMarker`.
+    This covers one marker write boundary, not later phases or power loss.
+
   - **Initial marker write failure (2026-12-16, disposable local fixtures)**
     — A directory at the temporary marker path prevented the first marker write.
     Python and Go stopped after creating the mirror backup, before changing the
@@ -288,7 +298,7 @@ contract changes.
     asks the operator to inspect state before retrying. Evidence:
     `tests/test_integration.py::EndToEndRewriteTest::test_initial_marker_write_failure_refuses_before_rewrite`
     and `go/rewrite_state_test.go::TestInitialMarkerWriteFailureRefusesBeforeRewrite`.
-    Later marker-write failures and power-loss behavior are not covered here.
+    Later marker-write failures and power-loss behavior are not covered by that fixture.
 
   - **Filter fails after modifying local refs (2026-12-16, disposable local
     fixtures)** — A wrapper ran filter-repo successfully, then returned a

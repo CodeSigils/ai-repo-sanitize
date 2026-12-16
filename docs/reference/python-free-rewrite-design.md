@@ -235,7 +235,12 @@ An obstructed initial marker write stops Python and Go before local rewrite or
 push, after backup creation, with all three branch tips unchanged:
 `tests/test_integration.py::EndToEndRewriteTest::test_initial_marker_write_failure_refuses_before_rewrite`
 and `go/rewrite_state_test.go::TestInitialMarkerWriteFailureRefusesBeforeRewrite`.
-Later marker-write failure boundaries are not established by these tests.
+An obstructed `rewritten-unverified` marker write after the local rewrite also
+stops before push and retains `backup-ready`, while backup and remote retain
+their original tips:
+`tests/test_integration.py::EndToEndRewriteTest::test_post_rewrite_marker_write_failure_preserves_previous_marker`
+and `go/rewrite_state_test.go::TestPostRewriteMarkerWriteFailurePreservesPreviousMarker`.
+Other marker-write failure boundaries remain unverified.
 
 Use this checklist to turn the matrix above into gateable work. A row is "green"
 only when the named fixture/test passes on a supported platform and the

@@ -55,8 +55,13 @@ An obstructed initial marker write stops both paths after backup and before
 rewrite or push, with local, backup and remote branch tips unchanged:
 `tests/test_integration.py::EndToEndRewriteTest::test_initial_marker_write_failure_refuses_before_rewrite`
 and `go/rewrite_state_test.go::TestInitialMarkerWriteFailureRefusesBeforeRewrite`.
-Python reports a controlled error identifying the marker and failed phase;
-later marker-write failures remain unverified by these fixtures.
+Python reports a controlled error identifying the marker and failed phase.
+When the next marker write is obstructed after a local rewrite, both retain
+the previous `backup-ready` marker and stop before push, with backup and remote
+unchanged:
+`tests/test_integration.py::EndToEndRewriteTest::test_post_rewrite_marker_write_failure_preserves_previous_marker`
+and `go/rewrite_state_test.go::TestPostRewriteMarkerWriteFailurePreservesPreviousMarker`.
+Marker-write failures at other phases remain unverified.
 
 For RW-02, both implementations now pass an explicit list of refs with
 replacement lookup disabled and select `--replace-refs update-no-add`. In
