@@ -112,7 +112,7 @@ Marker file (backup-using rewrite runs only): `<backup>.rewrite-state.json` (ato
 | Marker phase | Meaning | Required operator action |
 | :--- | :--- | :--- |
 | no marker / no backup | No durable marker (current non-backup runs) or run not started | Rely on command output and `git status`/ref inspection; do not assume publish state. Prefer rerun from clean disposable/backup-backed context. |
-| `backup-ready` | Backup/preflight completed; rewrite not marked complete | Discard work clone; keep backup. Do not push. Rerun from clean clone/work copy. |
+| `backup-ready` | Backup/preflight completed; rewrite not marked complete. Local refs may already have changed. | Treat local state as untrusted; discard work clone and keep backup. Do not push. Rerun from clean clone/work copy. |
 | `rewritten-unverified` | Local rewrite may have changed refs/objects; verification not completed | Treat local state as untrusted. Discard work clone; do not publish. Restore from mirror backup manually (no automated restore command) or reclone; rerun checks before any publish. |
 | `verified` | Verification passed; publish not started | No push performed. If publishing, re-verify remote tip/lease/endpoint freshness before any manual action; prefer rerunning tool. If not publishing, discard work clone / keep backup. |
 | `publish-started` | **Ambiguous**: push was attempted (or about to be attempted) | Do **not** auto-retry. Compare remote `refs/heads/<branch>` tip to marker `expected_remote` and `verified_tip`; inspect local ref and command logs. If remote accepted verified tip, record outcome explicitly; if not, rerun from clean verified state only after confirming remote state. Preserve marker and backup. |
@@ -223,6 +223,13 @@ unknown outcome, do not retry, and leave the `publish-started` marker:
 `tests/test_integration.py::EndToEndRewriteTest::test_push_accepted_then_error_reports_ambiguous_outcome`
 and `go/rewrite_failure_test.go::TestRewritePushAcceptedThenErrorReportsAmbiguousOutcome`.
 Mid-transport interruption and real-host behavior remain unproven.
+
+A failed filter command can leave `backup-ready` after local refs changed.
+Disposable Python and Go fixtures run the real filter and then report failure;
+both preserve the original backup and remote tips:
+`tests/test_integration.py::EndToEndRewriteTest::test_filter_failure_after_local_rewrite_leaves_backup_ready_marker`
+and `go/rewrite_state_test.go::TestFilterFailureAfterLocalRewriteLeavesBackupReadyMarker`.
+This is not process-kill or power-loss evidence.
 
 Use this checklist to turn the matrix above into gateable work. A row is "green"
 only when the named fixture/test passes on a supported platform and the

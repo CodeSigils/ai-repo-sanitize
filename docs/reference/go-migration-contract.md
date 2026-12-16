@@ -44,6 +44,13 @@ leave a `publish-started` marker with the old and verified tips:
 and `go/rewrite_failure_test.go::TestRewritePushAcceptedThenErrorReportsAmbiguousOutcome`.
 This simulates a lost result after acceptance, not a mid-transport failure.
 
+If filter-repo changes the local branch and its command then reports failure,
+the last marker can still be `backup-ready`. Disposable Python and Go tests
+verify the backup and remote retain their original tips in that scenario:
+`tests/test_integration.py::EndToEndRewriteTest::test_filter_failure_after_local_rewrite_leaves_backup_ready_marker`
+and `go/rewrite_state_test.go::TestFilterFailureAfterLocalRewriteLeavesBackupReadyMarker`.
+This does not prove process-kill or power-loss behavior.
+
 For RW-02, both implementations now pass an explicit list of refs with
 replacement lookup disabled and select `--replace-refs update-no-add`. In
 disposable tests, a replacement ref introduced after enumeration survives

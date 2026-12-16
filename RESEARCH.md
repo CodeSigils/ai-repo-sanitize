@@ -280,6 +280,16 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Filter fails after modifying local refs (2026-12-16, disposable local
+    fixtures)** — A wrapper ran filter-repo successfully, then returned a
+    failure before its caller could mark the rewrite complete. Python and Go
+    left `backup-ready` even though the local branch had changed; both retained
+    the original backup and remote tips and did not publish. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_filter_failure_after_local_rewrite_leaves_backup_ready_marker`
+    and `go/rewrite_state_test.go::TestFilterFailureAfterLocalRewriteLeavesBackupReadyMarker`.
+    Treat `backup-ready` as potentially modified local state. This fixture
+    models a failed command result, not process kill or power loss.
+
   - **Accepted push with failed client result (2026-12-16, disposable local
     fixtures)** — A wrapper let a push to a local bare remote succeed, then
     returned an error to the caller. Python and Go both stopped without retrying,

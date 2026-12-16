@@ -359,6 +359,8 @@ Read `phase` (and `pushed` / `verified_tip` / `expected_remote` when present),
 then follow the recovery/discard table in
 `docs/reference/python-free-rewrite-design.md`. Do not auto-retry after
 `publish-started` or `nudge-started`.
+Even `backup-ready` can mean local refs have changed; treat the work clone as
+untrusted until inspected or replaced.
 
 Durable repository state is git history — the mirror backup, the rewritten
 clone, and the branch that was force-pushed. Clean up scratch directories

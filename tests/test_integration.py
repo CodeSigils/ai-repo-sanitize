@@ -215,6 +215,51 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertIsNotNone(state.get("before_tree"))
         self.assertIsNone(state.get("expected_remote"))
 
+    def test_filter_failure_after_local_rewrite_leaves_backup_ready_marker(self) -> None:
+        import json
+
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        executable = shutil.which("git-filter-repo") or str(
+            Path(sys.executable).parent / "git-filter-repo"
+        )
+        fake = self.root / "fake-filter-after-rewrite"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            '#!/bin/sh\n"$TEST_FILTER" "$@" || exit $?\n'
+            'echo "simulated failure after filter" >&2\nexit 17\n', encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_FILTER": executable,
+        })
+        backup = self.root / "backup-after-filter.git"
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("simulated failure after filter", result.stderr)
+        local = subprocess.run(
+            ["git", "rev-parse", "refs/heads/master"], cwd=self.work,
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertNotEqual(local, original)
+        for repository in (self.bare, backup):
+            tip = subprocess.run(
+                ["git", "--git-dir", str(repository), "rev-parse", "refs/heads/master"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.assertEqual(tip, original)
+        state = json.loads(backup.with_name(backup.name + ".rewrite-state.json").read_text())
+        self.assertEqual(state["phase"], "backup-ready")
+        self.assertEqual(state["expected_remote"], original)
+
     def test_verification_failure_after_rewrite_leaves_rewritten_unverified_marker(self) -> None:
         before = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,

@@ -350,6 +350,49 @@ func TestRewriteFailureAfterBackupLeavesBackupReadyMarker(t *testing.T) {
 	}
 }
 
+func TestFilterFailureAfterLocalRewriteLeavesBackupReadyMarker(t *testing.T) {
+	filter, err := exec.LookPath("git-filter-repo")
+	if err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	root, work, remote := leaseFixture(t)
+	original := runGit(t, work, "rev-parse", "HEAD")
+	backup := filepath.Join(root, "backup.git")
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n\"$TEST_FILTER\" \"$@\" || exit $?\necho 'simulated failure after filter' >&2\nexit 17\n"
+	if err := os.WriteFile(filepath.Join(fake, "git-filter-repo"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_FILTER", filter)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+	if err == nil || report.Pushed || !strings.Contains(err.Error(), "simulated failure after filter") {
+		t.Fatalf("expected filter failure: report=%+v err=%v", report, err)
+	}
+	if local := runGit(t, work, "rev-parse", "refs/heads/master"); local == original {
+		t.Fatal("local rewrite did not change branch")
+	}
+	for _, repository := range []string{remote, backup} {
+		if tip := runGit(t, root, "--git-dir", repository, "rev-parse", "refs/heads/master"); tip != original {
+			t.Fatalf("repository %s changed: %s", repository, tip)
+		}
+	}
+	data, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state["phase"] != "backup-ready" || state["expected_remote"] != original {
+		t.Fatalf("unexpected marker: %v", state)
+	}
+}
+
 func TestRewriteVerificationFailureLeavesRewrittenUnverifiedMarker(t *testing.T) {
 	filter, err := exec.LookPath("git-filter-repo")
 	if err != nil {
