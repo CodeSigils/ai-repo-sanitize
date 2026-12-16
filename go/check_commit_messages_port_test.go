@@ -209,6 +209,19 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("unknown-flag-exit-code", func(t *testing.T) {
+		dir := t.TempDir()
+		msg := filepath.Join(dir, "msg.txt")
+		if err := os.WriteFile(msg, []byte("fix: thing\n\nwhat: x\nwhy: y\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyExit, _ := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", msg, "--bogus")
+		goExit, _ := runCommitMessages(t, dir, nil, bin, "--message-file", msg, "--bogus")
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d", pyExit, goExit)
+		}
+	})
+
 	t.Run("base-without-head-exit-code", func(t *testing.T) {
 		root := initCommitRepo(t)
 		pyExit, _ := runCommitMessages(t, root, pyEnv, python, script, "--base", "HEAD")
