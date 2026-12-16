@@ -171,3 +171,11 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 	}
 	return nil
 }
+
+// PlanLocalBranchApply is a read-only verified preflight. It returns the exact
+// CAS updates (including unchanged known branch refs) that a local apply would
+// attempt, without transferring objects or mutating refs.
+// Experimental, non-wired.
+func PlanLocalBranchApply(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPlan, error) {
+	return planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
+}
