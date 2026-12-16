@@ -605,11 +605,14 @@ in-memory parse; object written via `hash-object -w`), same command/environment:
 - `BenchmarkPlanRewriteMapMergeHeavy50`: `128097342 ns/op` (~128 ms), 1 iteration.
 - `TestPlanRewriteMapSubprocessCountLinear200`: **220 git subprocess invocations**
   for 200 commits (199 rewritten due parent-remap cascade).
+- `TestVerifyStagingRewriteResultSubprocessCountLinear`: **22 git subprocess invocations**
+  for 50 commits (batch-read staging + batch-read referenced source originals).
 
 This removes per-commit reads (one batch process per plan) and removes one
-read-back subprocess per rewritten commit. Remaining cost is dominated by one
-`hash-object -w` per rewritten commit plus fixed repo/ref checks. Next candidate
-is bounded batch object writing with equivalence + failure-injection evidence.
+read-back subprocess per rewritten commit. Remaining planner cost is dominated by
+one `hash-object -w` per rewritten commit plus fixed repo/ref checks. Next
+candidate is bounded batch object writing with equivalence + failure-injection
+evidence.
 
 ## Source-ref transaction / publish lease plan (not implemented)
 
