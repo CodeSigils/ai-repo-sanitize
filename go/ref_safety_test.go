@@ -42,3 +42,20 @@ func TestUnexpectedRefChangesReportsReplacementRef(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestParseRefFingerprintOutputRejectsMalformedLine(t *testing.T) {
+	_, err := parseRefFingerprintOutput([]byte("refs/heads/master only-two-fields\n"))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestParseRefFingerprintOutputParsesEmpty(t *testing.T) {
+	refs, err := parseRefFingerprintOutput([]byte("\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 0 {
+		t.Fatalf("got %#v", refs)
+	}
+}
