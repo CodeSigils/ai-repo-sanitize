@@ -81,12 +81,14 @@ and request retries. A differential fixture checks Unicode whitespace and
 line boundaries, including a fenced example. A Go differential test
 (`go/verify_urls_port_test.go`) compares Python and Go on a disposable fixture
 root served by a local HTTP server for a reachable URL pass case, a redirect
-(302) URL pass case, mixed Markdown and bare URLs with a duplicate and an
-ignored inline-code URL, an unreachable HTTP 404 failure case, and invalid-argument
+(302) URL pass case, a HEAD 405 to GET fallback, mixed Markdown and bare URLs
+with a duplicate and an ignored inline-code URL, an unreachable HTTP 404 failure
+case, and invalid-argument
 exit-code parity (`--root`; Python `--root` added for fixture targeting,
-defaulting to the script repository as before). Network error messages, full
-extraction, and broader redirect/error-shape parity have not been
-established. None of the Go ports replaces a
+defaulting to the script repository as before). A local connection-refused probe
+returned exit 1 for both, but Python reported `URLError` while Go included the
+transport error. Full extraction and broader network, redirect, and error-shape
+parity have not been established. None of the Go ports replaces a
 hook or workflow command. An experimental pull-request readiness checker at
 `go/cmd/check-pr-readiness` has differential tests with a fake GitHub CLI
 (`go/cmd/check-pr-readiness/main_test.go`) for passing, blocked, missing-check

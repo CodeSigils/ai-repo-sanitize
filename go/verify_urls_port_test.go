@@ -60,6 +60,12 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		case "/redirect":
 			w.Header().Set("Location", "/ok")
 			w.WriteHeader(http.StatusFound)
+		case "/fallback":
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+			} else {
+				w.WriteHeader(http.StatusOK)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("missing"))
@@ -139,6 +145,19 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 			"verify-urls: PASS (2 unique URLs reachable)\n"
 		if pyOut != want || goOut != want {
 			t.Fatalf("unexpected output\nwant:\n%s\npython:\n%s\ngo:\n%s", want, pyOut, goOut)
+		}
+	})
+
+	t.Run("head-405-falls-back-to-get", func(t *testing.T) {
+		root := t.TempDir()
+		url := server.URL + "/fallback"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(url+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "  [ok] README.md: " + url + "\nverify-urls: PASS (1 unique URLs reachable)\n"
+		if exits != 0 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching pass; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
 		}
 	})
 
