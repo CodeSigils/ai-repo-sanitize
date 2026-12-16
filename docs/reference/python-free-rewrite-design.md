@@ -641,6 +641,10 @@ traversal and refuses detectable ref drift. A read-only exported preflight
 (`PlanLocalBranchApplyPreflight`, non-wired) reports planned/changed/unchanged branch
 updates from the same snapshot-bound plan; disposable tests prove it makes no ref
 changes and fails closed on snapshot drift/incomplete scope. `PreflightLocalBranchRewrite`
+composes this as a temp-staging read-only library preflight (no source mutation),
+and `ai-repo-sanitize preflight --format text|json` exposes the same report as an
+experimental non-wired CLI evidence surface (CLI tests: JSON read-only success;
+unsupported tag/remote ref fail closed with exit 1 and no ref mutation).
 (non-wired) composes snapshot + temporary staging-clone rewrite + preflight report for
 library-only dry-run evidence (temp staging only; no source ref/object mutation), and
 fails closed on unsupported ref scope. This does **not** prove
