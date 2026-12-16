@@ -79,6 +79,40 @@ design, a production cutover, or a release.
   Profile the observed bottleneck; retain the same safety and failure behavior
   and remeasure after the change.
 
+### Example: investigate a ref-transaction failure
+
+1. Record the exact commit and any uncommitted changes under review. Use an
+   isolated review checkout for that snapshot, preserving the active worktree.
+   Identify which changes the checkout contains before interpreting results.
+2. Create synthetic source and staging repositories with `t.TempDir()`. Use
+   only disposable refs and local remotes; never inject failures into a real
+   repository or remote.
+3. Capture the original refs, then inject one failure at a named boundary. For
+   example, a test-only Git wrapper can let a local `update-ref` transaction
+   succeed and then return an error to simulate a lost command result. Keep the
+   wrapper and its environment inside the test fixture.
+4. Inspect the returned error **and** the actual refs and objects. Compare them
+   with the expected recovery contract, including which changes must be absent.
+   Record the observed result and what the fixture does not establish; a local
+   wrapper does not prove real-host, process-kill, or power-loss behavior.
+5. A probe that reproduces a defect is evidence of the defect, not a passing
+   product test. When fixing it, add a permanent regression test asserting the
+   intended behavior and rerun the applicable gates.
+
+Illustrative test shape (the fixture and assertions belong in executable tests):
+
+```go
+func TestApplyAfterLostTransactionResult(t *testing.T) {
+    // Create disposable repositories and capture their original refs.
+    // Run the real local transaction, then inject a failed client result.
+    // Call the apply helper and inspect its error and the actual refs.
+    // Assert the documented recovery behavior and any forbidden side effects.
+}
+```
+
+For a checked-in executable example of expected-old-value refusal, see
+`go/ref_tx_test.go::TestAtomicUpdateRefsFailsClosedOnStaleOld`.
+
 For Go changes, run these checks from the repository root after setting up the
 locked Python development environment required by the differential tests:
 
