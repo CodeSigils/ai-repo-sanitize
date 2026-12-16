@@ -42,6 +42,11 @@ preserves the newer scratch ref (`tests/test_platform.py::PublishTests::test_nud
 fixture shows a failed client result after the local remote accepted deletion
 (`go/scratch_test.go::TestScratchDeletionAcceptedThenErrorReportsUnknownOutcome`).
 Real-host and interrupted-deletion behavior remain unverified.
+On a failed default-branch switch followed by a failed restore or scratch
+cleanup, Python reports both failures. A disposable concurrent-advance case
+preserves the scratch ref
+(`tests/test_platform.py::PublishTests::test_nudge_reports_switch_and_cleanup_failures`);
+Go combines switch and recovery errors in `go/nudge_test.go::TestNudgeRecovery`.
 
 For RW-02, Python and Go also reject a symbolic-target change on an enumerated
 ref, while allowing its OID to change. Disposable tests convert a direct ref

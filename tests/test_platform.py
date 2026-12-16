@@ -355,14 +355,49 @@ class PublishTests(unittest.TestCase):
         )
         self.assertNotEqual(scratch.returncode, 0)
 
+    def test_nudge_reports_switch_and_cleanup_failures(self) -> None:
+        _git(self.work, "commit", "--allow-empty", "-m", "future")
+        advanced = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD^"], cwd=self.work, capture_output=True,
+            text=True, check=True,
+        ).stdout.strip()
+        _git(self.work, "update-ref", "refs/heads/master", original)
+
+        def fake_api(args: list[str]) -> None:
+            if "default_branch=refresh/sidebar-flush" in args:
+                raise GitError("simulated switch failure")
+            _git(self.work, "push", "origin", f"{advanced}:refs/heads/refresh/sidebar-flush")
+
+        with (
+            mock.patch.object(platform, "_gh_api", side_effect=fake_api) as api,
+            self.assertRaises(GitError) as error,
+        ):
+            platform.toggle_default_branch(
+                self.work, "owner", "repo", "master", verified_tip=original
+            )
+        self.assertEqual(api.call_count, 2)
+        self.assertIn("simulated switch failure", str(error.exception))
+        self.assertIn("scratch deletion failed", str(error.exception))
+        self.assertIn("outcome may be unknown", str(error.exception))
+        after = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/refresh/sidebar-flush"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(after, advanced)
+
     def test_nudge_retains_scratch_when_restore_fails(self) -> None:
         with (
             mock.patch.object(
                 platform, "_gh_api", side_effect=[RuntimeError("switch"), RuntimeError("restore")]
             ),
-            self.assertRaisesRegex(RuntimeError, "scratch branch retained"),
+            self.assertRaisesRegex(RuntimeError, "scratch branch retained") as error,
         ):
             platform.toggle_default_branch(self.work, "owner", "repo", "master")
+        self.assertIn("switch", str(error.exception))
+        self.assertIn("restore", str(error.exception))
         scratch = subprocess.run(
             ["git", "--git-dir", str(self.bare), "rev-parse", "--verify",
              "refs/heads/refresh/sidebar-flush"], capture_output=True, text=True, check=False,

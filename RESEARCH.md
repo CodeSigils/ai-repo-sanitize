@@ -280,6 +280,16 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Cache-nudge combined failures (2026-12-16, disposable local fixture)**
+    — A mocked default-branch switch failed, restoration was attempted, and a
+    concurrent scratch advance caused lease-protected cleanup to fail. Python
+    now reports both the switch and cleanup failures instead of hiding the
+    switch error; the advanced scratch ref remains. It also reports both switch
+    and restore failures when restoration fails. Evidence:
+    `tests/test_platform.py::PublishTests::test_nudge_reports_switch_and_cleanup_failures`
+    and `tests/test_platform.py::PublishTests::test_nudge_retains_scratch_when_restore_fails`.
+    Actual GitHub behavior and concurrent default-branch changes remain unverified.
+
   - **Cache-nudge scratch deletion failure (2026-12-16, disposable local
     fixture)** — A concurrent update advanced the scratch ref before its
     lease-protected deletion. Git refused the deletion and preserved the

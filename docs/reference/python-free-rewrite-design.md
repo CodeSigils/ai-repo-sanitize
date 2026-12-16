@@ -117,6 +117,10 @@ lease and a failed client result can follow successful deletion:
 `tests/test_platform.py::PublishTests::test_nudge_does_not_delete_concurrently_advanced_scratch`,
 `go/scratch_test.go::TestScratchDeletionRejectsConcurrentAdvance`, and
 `go/scratch_test.go::TestScratchDeletionAcceptedThenErrorReportsUnknownOutcome`.
+When a switch failure is followed by a restore or cleanup failure, Python
+reports both errors; the disposable cleanup-failure case preserves the
+concurrently advanced scratch ref:
+`tests/test_platform.py::PublishTests::test_nudge_reports_switch_and_cleanup_failures`.
 
 Marker file (backup-using rewrite runs only): `<backup>.rewrite-state.json` (atomic JSON, `version:1`). No automated restore/recovery CLI command exists; actions below are operator procedures. Never retry publish automatically after an ambiguous/interrupted push.
 

@@ -59,6 +59,7 @@ func TestNudgeRecovery(t *testing.T) {
 		{name: "restore fails", failRestore: true, want: []string{"push", "patch:scratch", "patch:main"}, wantErr: "scratch branch retained"},
 		{name: "delete fails", failDelete: true, want: []string{"push", "patch:scratch", "patch:main", "delete"}, wantErr: "delete scratch branch"},
 		{name: "switch and restore fail", failSwitch: true, failRestore: true, want: []string{"push", "patch:scratch", "patch:main"}, wantErr: "scratch branch retained"},
+		{name: "switch and delete fail", failSwitch: true, failDelete: true, want: []string{"push", "patch:scratch", "patch:main", "delete"}, wantErr: "switch default"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -110,6 +111,9 @@ func TestNudgeRecovery(t *testing.T) {
 			}
 			if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
 				t.Fatalf("error %v want %s", err, c.wantErr)
+			}
+			if c.name == "switch and delete fail" && !strings.Contains(err.Error(), "delete failed") {
+				t.Fatalf("cleanup failure missing: %v", err)
 			}
 		})
 	}

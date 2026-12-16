@@ -237,14 +237,20 @@ def toggle_default_branch(
             _gh_api(
                 ["-X", "PATCH", f"/repos/{owner}/{repo}", "-f", f"default_branch={_REFRESH_BRANCH}"]
             )
-        except BaseException:
+        except BaseException as switch_error:
             try:
                 _gh_api(["-X", "PATCH", f"/repos/{owner}/{repo}", "-f", f"default_branch={branch}"])
             except BaseException as restore_error:
                 raise GitError(
-                    "could not restore default branch; scratch branch retained"
+                    f"default branch switch failed: {switch_error}; "
+                    f"could not restore default branch; scratch branch retained: {restore_error}"
                 ) from restore_error
-            remove_scratch()
+            try:
+                remove_scratch()
+            except GitError as cleanup_error:
+                raise GitError(
+                    f"default branch switch failed: {switch_error}; {cleanup_error}"
+                ) from cleanup_error
             raise
         try:
             print(f"cache nudge: default branch is {_REFRESH_BRANCH}; waiting {sleep_s}s")
