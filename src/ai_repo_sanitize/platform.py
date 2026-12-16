@@ -207,7 +207,18 @@ def toggle_default_branch(
     scratch_ref = f"refs/heads/{_REFRESH_BRANCH}"
 
     def remove_scratch() -> None:
-        git(work, "push", f"--force-with-lease={scratch_ref}:{source}", "origin", f":{scratch_ref}")
+        try:
+            git(
+                work, "push", f"--force-with-lease={scratch_ref}:{source}",
+                "origin", f":{scratch_ref}",
+            )
+        except (subprocess.CalledProcessError, GitError) as error:
+            detail = (
+                error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+            )
+            raise GitError(
+                f"scratch deletion failed; outcome may be unknown; inspect {scratch_ref}: {detail}"
+            ) from error
 
     with _sigterm_guard():
         try:

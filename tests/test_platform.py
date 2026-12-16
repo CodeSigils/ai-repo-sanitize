@@ -404,11 +404,14 @@ class PublishTests(unittest.TestCase):
         with (
             mock.patch.object(platform, "_gh_api", side_effect=fake_api),
             mock.patch.object(platform.time, "sleep"),
-            self.assertRaises(subprocess.CalledProcessError),
+            self.assertRaisesRegex(
+                GitError, "scratch deletion failed.*outcome may be unknown"
+            ) as error,
         ):
             platform.toggle_default_branch(
                 self.work, "owner", "repo", "master", verified_tip=original
             )
+        self.assertIn("refs/heads/refresh/sidebar-flush", str(error.exception))
         after = subprocess.run(
             ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/refresh/sidebar-flush"],
             capture_output=True, text=True, check=True,

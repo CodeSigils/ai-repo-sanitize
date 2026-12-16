@@ -35,6 +35,10 @@ disposable remote in
 `tests/test_platform.py::PublishTests::test_nudge_reports_retained_scratch_when_restore_after_wait_fails`;
 Go covers the operation sequence in `go/nudge_test.go::TestNudgeRecovery`. Actual
 GitHub behavior and concurrent default-branch changes remain unverified.
+Python also reports a scratch deletion failure as an unknown outcome and names
+the ref; a disposable concurrent-advance fixture confirms the lease preserves
+the newer scratch ref (`tests/test_platform.py::PublishTests::test_nudge_does_not_delete_concurrently_advanced_scratch`).
+Real-host and interrupted-deletion behavior remain unverified.
 
 For RW-02, Python and Go also reject a symbolic-target change on an enumerated
 ref, while allowing its OID to change. Disposable tests convert a direct ref

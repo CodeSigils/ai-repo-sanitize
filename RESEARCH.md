@@ -280,6 +280,15 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Cache-nudge scratch deletion failure (2026-12-16, disposable local
+    fixture)** — A concurrent update advanced the scratch ref before its
+    lease-protected deletion. Git refused the deletion and preserved the
+    advanced ref. Python previously raised an unhandled subprocess exception;
+    it now reports the affected ref and an unknown deletion outcome for
+    operator inspection. Evidence:
+    `tests/test_platform.py::PublishTests::test_nudge_does_not_delete_concurrently_advanced_scratch`.
+    This does not prove real-host or interrupted-deletion behavior.
+
   - **Cache-nudge restore failure after wait (2026-12-16, disposable local
     fixture)** — After a mocked successful default-branch switch, a mocked
     restore failure left the scratch ref on a local bare remote. Python now

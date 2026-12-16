@@ -111,6 +111,10 @@ Python and Go report that the scratch branch is retained when restoring the
 default branch after the nudge wait fails. Disposable/mock evidence:
 `tests/test_platform.py::PublishTests::test_nudge_reports_retained_scratch_when_restore_after_wait_fails`
 and `go/nudge_test.go::TestNudgeRecovery`; real GitHub behavior is not established.
+On scratch deletion failure, Python reports an unknown outcome and identifies
+the ref. A disposable concurrent-advance fixture confirms the newer scratch
+ref survives the failed lease:
+`tests/test_platform.py::PublishTests::test_nudge_does_not_delete_concurrently_advanced_scratch`.
 
 Marker file (backup-using rewrite runs only): `<backup>.rewrite-state.json` (atomic JSON, `version:1`). No automated restore/recovery CLI command exists; actions below are operator procedures. Never retry publish automatically after an ambiguous/interrupted push.
 
