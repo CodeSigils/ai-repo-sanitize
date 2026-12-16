@@ -61,6 +61,9 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		case "/redirect":
 			w.Header().Set("Location", "/ok")
 			w.WriteHeader(http.StatusFound)
+		case "/moved-301":
+			w.Header().Set("Location", "/ok")
+			w.WriteHeader(http.StatusMovedPermanently)
 		case "/fallback":
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusMethodNotAllowed)
@@ -121,6 +124,24 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 			t.Fatalf("expected both exits 0, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
 		}
 		want := "  [ok] README.md: " + server.URL + "/redirect\nverify-urls: PASS (1 unique URLs reachable)\n"
+		if pyOut != want {
+			t.Fatalf("unexpected python output:\n%s", pyOut)
+		}
+		if goOut != want {
+			t.Fatalf("unexpected go output:\n%s", goOut)
+		}
+	})
+
+	t.Run("redirect-301-url-pass", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+server.URL+"/moved-301\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 0 {
+			t.Fatalf("expected both exits 0, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		want := "  [ok] README.md: " + server.URL + "/moved-301\nverify-urls: PASS (1 unique URLs reachable)\n"
 		if pyOut != want {
 			t.Fatalf("unexpected python output:\n%s", pyOut)
 		}
