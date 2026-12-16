@@ -676,3 +676,17 @@ func TestPreflightLocalBranchRewriteFailsClosedOnUnsupportedTag(t *testing.T) {
 		t.Fatalf("expected unsupported ref error, got: %v", err)
 	}
 }
+
+func TestPreflightLocalBranchRewriteFailsClosedOnUnsupportedRemoteRef(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	sha := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "update-ref", "refs/remotes/origin/master", sha)
+	_, err := PreflightLocalBranchRewrite(src)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "unsupported") {
+		t.Fatalf("expected unsupported ref error, got: %v", err)
+	}
+}
