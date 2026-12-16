@@ -238,4 +238,35 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("message-file-directory-read-error", func(t *testing.T) {
+		dir := t.TempDir()
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", dir)
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", dir)
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		for _, needle := range []string{"could not read messages", "is a directory"} {
+			if !strings.Contains(strings.ToLower(pyOut), needle) || !strings.Contains(strings.ToLower(goOut), needle) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", needle, pyOut, goOut)
+			}
+		}
+	})
+
+	t.Run("range-outside-git-repo-read-error", func(t *testing.T) {
+		dir := t.TempDir()
+		pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--base", "HEAD", "--head", "HEAD")
+		goExit, goOut := runCommitMessages(t, dir, nil, bin, "--base", "HEAD", "--head", "HEAD")
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyOut != goOut {
+			t.Fatalf("output mismatch:\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+		for _, needle := range []string{"could not read messages", "not a git repository"} {
+			if !strings.Contains(strings.ToLower(pyOut), needle) {
+				t.Fatalf("missing %q\npython:\n%s\ngo:\n%s", needle, pyOut, goOut)
+			}
+		}
+	})
 }
