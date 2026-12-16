@@ -166,3 +166,68 @@ func TestBuildRewrittenCommitObjectRejectsMalformedHeaderChange(t *testing.T) {
 	}
 	_ = filepath.Separator
 }
+
+func TestWriteCommitObjectsToStagingBatchMatchesSingle(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	raws := [][]byte{
+		[]byte("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n" +
+			"author T <t@example.com> 1 +0000\n" +
+			"committer T <t@example.com> 1 +0000\n\nmsg one\n"),
+		[]byte("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n" +
+			"parent 0000000000000000000000000000000000000001\n" +
+			"author T <t@example.com> 2 +0000\n" +
+			"committer T <t@example.com> 2 +0000\n\nmsg two\n"),
+	}
+	got, err := writeCommitObjectsToStagingBatch(dir, raws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(raws) {
+		t.Fatalf("len=%d", len(got))
+	}
+	for i, raw := range raws {
+		d2 := t.TempDir()
+		run2 := func(args ...string) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = d2
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
+		}
+		run2("init", "-q")
+		cmd := exec.Command("git", "-C", d2, "hash-object", "-w", "-t", "commit", "--stdin")
+		cmd.Stdin = bytes.NewReader(raw)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSHA := strings.TrimSpace(string(out))
+		if got[i] != wantSHA {
+			t.Fatalf("sha mismatch[%d]: got %s want %s", i, got[i], wantSHA)
+		}
+		obj, err := readCommitObject(dir, got[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(obj.Raw, raw) {
+			t.Fatalf("raw mismatch[%d]", i)
+		}
+	}
+}
+
+func TestWriteCommitObjectsToStagingBatchFailsClosedOnBadRepo(t *testing.T) {
+	_, err := writeCommitObjectsToStagingBatch(t.TempDir(), [][]byte{[]byte("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\nauthor T <t@example.com> 1 +0000\ncommitter T <t@example.com> 1 +0000\n\nm\n")})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}

@@ -117,21 +117,29 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 	// Transfer needed rewritten objects into source object store before ref
 	// transaction. This mutates object storage but not refs; if it fails, refs
 	// remain unchanged.
-	transferred := map[string]bool{}
+	needed := []string{}
+	seenSHA := map[string]bool{}
 	for _, ref := range updates {
 		res := byRef[ref.Ref]
 		for _, e := range res.Entries {
-			if e.OldSHA == e.NewSHA || transferred[e.NewSHA] {
+			if e.OldSHA == e.NewSHA || seenSHA[e.NewSHA] {
 				continue
 			}
-			transferred[e.NewSHA] = true
-			obj, err := readCommitObject(stagingDir, e.NewSHA)
-			if err != nil {
-				return fmt.Errorf("read staging object %s: %w", e.NewSHA, err)
-			}
-			if _, err := writeCommitObjectToStaging(sourceDir, obj.Raw); err != nil {
-				return fmt.Errorf("transfer object %s to source: %w", e.NewSHA, err)
-			}
+			seenSHA[e.NewSHA] = true
+			needed = append(needed, e.NewSHA)
+		}
+	}
+	if len(needed) > 0 {
+		objs, err := readCommitObjectsBatch(stagingDir, needed)
+		if err != nil {
+			return fmt.Errorf("read staging objects for transfer: %w", err)
+		}
+		raws := make([][]byte, len(objs))
+		for i, obj := range objs {
+			raws[i] = obj.Raw
+		}
+		if _, err := writeCommitObjectsToStagingBatch(sourceDir, raws); err != nil {
+			return fmt.Errorf("transfer objects to source: %w", err)
 		}
 	}
 
