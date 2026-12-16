@@ -124,12 +124,17 @@ func TestParseCommitObjectFailsClosed(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{name: "missing separator", raw: "tree abc\n", want: "missing header/message separator"},
-		{name: "missing tree", raw: "parent abc\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "missing tree header"},
-		{name: "missing author", raw: "tree abc\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "missing author/committer header"},
-		{name: "missing committer", raw: "tree abc\nauthor A <a@b> 1 +0000\n\nmsg\n", want: "missing author/committer header"},
-		{name: "signed gpgsig", raw: "tree abc\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n fake\n -----END PGP SIGNATURE-----\n\nmsg\n", want: "unsupported signature header"},
-		{name: "signed gpgsig-sha256", raw: "tree abc\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ngpgsig-sha256 -----BEGIN PGP SIGNATURE-----\n fake\n -----END PGP SIGNATURE-----\n\nmsg\n", want: "unsupported signature header"},
+		{name: "missing separator", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n", want: "missing header/message separator"},
+		{name: "missing tree", raw: "parent 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "missing tree header"},
+		{name: "missing author", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "missing author/committer header"},
+		{name: "missing committer", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\n\nmsg\n", want: "missing author/committer header"},
+		{name: "signed gpgsig", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n fake\n -----END PGP SIGNATURE-----\n\nmsg\n", want: "unsupported signature header"},
+		{name: "signed gpgsig-sha256", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ngpgsig-sha256 -----BEGIN PGP SIGNATURE-----\n fake\n -----END PGP SIGNATURE-----\n\nmsg\n", want: "unsupported signature header"},
+		{name: "bad tree oid", raw: "tree not-an-oid\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "malformed tree header"},
+		{name: "empty author", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor \ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "empty author header"},
+		{name: "empty committer", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter \n\nmsg\n", want: "empty committer header"},
+		{name: "malformed parent oid", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent nope\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "malformed parent header"},
+		{name: "unsupported encoding header", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\nencoding ISO-8859-1\n\nmsg\n", want: "unsupported header"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

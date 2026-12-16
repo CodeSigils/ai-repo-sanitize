@@ -200,12 +200,23 @@ proves the covered linear+2-parent-merge fixture passes; `TestVerifyStagingRewri
 `TestVerifyStagingRewriteResultFailsOnSourceTipMismatch` prove fail-closed
 tampered-tip, residual-attribution, and source-tip-mismatch detection;
 `go/rewrite_map_test.go::TestPlanRewriteMapAllowsManyToOneWhenRewrittenObjectsIdentical`
-proves many-to-one mapping is accepted when rewritten objects are identical. This
-proves read-only prototype-result verification on covered disposable fixtures
+proves many-to-one mapping is accepted when rewritten objects are identical.
+`go/staging_rewrite_verify_test.go::TestVerifyStagingRewriteResultFailsOnManyToOneMetadataMismatch`
+proves fail-closed rejection when a many-to-one map would hide metadata loss.
+This proves read-only prototype-result verification on covered disposable fixtures
 only; it does **not** prove source ref-transaction/update safety, remote
 publish/lease binding, concurrent mutation safety, tag/signature/encoding/extra-header
 policy, full-graph-beyond-covered-fixtures equivalence, crash consistency,
 real-remote behavior, or Python-free cutover.
+
+Prototype hardening (2026-12-16, non-wired): `parseCommitObject` now fails closed
+on malformed tree/parent/author/committer header values and unsupported/unknown
+headers (including `encoding`); `stripAttribution` trims ASCII whitespace only
+(matching Python `bytes.strip`) so UTF-8 NBSP is preserved (`go/patterns_strip_test.go`);
+`planMessageRewrites` reads raw commit-object bytes via `readCommitObject` instead
+of `git log %B`; `rewriteAllBranchesInStagingClone` re-checks source ref namespace
+after planning and fails closed on drift. These are prototype safety/accuracy
+guards only; no rewrite cutover proof.
 
 An internal, non-wired Go isolated staging-clone multi-branch rewrite prototype
 (`rewriteAllBranchesInStagingClone` in `go/staging_rewrite.go`, package

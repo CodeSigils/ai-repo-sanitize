@@ -1,11 +1,7 @@
 package sanitize
 
 import (
-	"bufio"
 	"bytes"
-	"fmt"
-	"io"
-	"os/exec"
 	"strings"
 )
 
@@ -29,49 +25,20 @@ func planMessageRewrites(dir string) ([]MessageRewriteCandidate, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command("git", "--no-replace-objects", "-C", dir, "log", "--no-walk=unsorted", "--stdin", "--format=%H%x00%B%x00")
-	cmd.Stdin = bytes.NewReader(ids)
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	reader := bufio.NewReader(pipe)
 	candidates := []MessageRewriteCandidate{}
-	var readErr error
-	for {
-		sha, err := reader.ReadBytes(0)
-		if err == io.EOF && len(bytes.TrimSpace(sha)) == 0 {
-			break
-		}
+	for _, sha := range strings.Fields(string(ids)) {
+		obj, err := readCommitObject(dir, sha)
 		if err != nil {
-			readErr = err
-			break
+			return nil, err
 		}
-		message, err := reader.ReadBytes(0)
-		if err != nil {
-			readErr = err
-			break
+		stripped := stripAttribution(obj.Message)
+		if !bytes.Equal(obj.Message, stripped) {
+			candidates = append(candidates, MessageRewriteCandidate{
+				SHA:      sha,
+				Original: append([]byte(nil), obj.Message...),
+				Stripped: append([]byte(nil), stripped...),
+			})
 		}
-		sha = bytes.TrimSpace(sha[:len(sha)-1])
-		message = message[:len(message)-1]
-		stripped := stripAttribution(message)
-		if !bytes.Equal(message, stripped) {
-			candidates = append(candidates, MessageRewriteCandidate{SHA: string(sha), Original: append([]byte(nil), message...), Stripped: append([]byte(nil), stripped...)})
-		}
-	}
-	if readErr != nil {
-		_ = pipe.Close()
-	}
-	if err := cmd.Wait(); err != nil {
-		return nil, fmt.Errorf("git log: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	if readErr != nil {
-		return nil, readErr
 	}
 	return candidates, nil
 }

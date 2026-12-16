@@ -29,6 +29,27 @@ func hasAttribution(message []byte) bool {
 	return false
 }
 
+func isASCIIWhitespace(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '\f', '\v':
+		return true
+	default:
+		return false
+	}
+}
+
+func trimASCIIWhitespace(b []byte) []byte {
+	i := 0
+	for i < len(b) && isASCIIWhitespace(b[i]) {
+		i++
+	}
+	j := len(b)
+	for j > i && isASCIIWhitespace(b[j-1]) {
+		j--
+	}
+	return b[i:j]
+}
+
 // stripAttribution removes attribution lines from message and trims trailing
 // blank lines, matching Python strip_attribution semantics (experimental,
 // non-wired; used for differential parity evidence only).
@@ -47,7 +68,7 @@ func stripAttribution(message []byte) []byte {
 			kept = append(kept, lines[i])
 		}
 	}
-	for len(kept) > 0 && len(bytes.TrimSpace(kept[len(kept)-1])) == 0 {
+	for len(kept) > 0 && len(trimASCIIWhitespace(kept[len(kept)-1])) == 0 {
 		kept = kept[:len(kept)-1]
 	}
 	if len(kept) == 0 {

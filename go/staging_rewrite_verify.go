@@ -24,7 +24,7 @@ func verifyStagingRewriteResult(sourceDir, stagingDir string, result StagingRewr
 	}
 
 	oldToNew := map[string]string{}
-	newToOld := map[string]string{}
+	newToOlds := map[string][]string{}
 	for _, e := range result.Entries {
 		if strings.TrimSpace(e.OldSHA) == "" || strings.TrimSpace(e.NewSHA) == "" {
 			return fmt.Errorf("rewrite result entry has empty SHA")
@@ -33,12 +33,8 @@ func verifyStagingRewriteResult(sourceDir, stagingDir string, result StagingRewr
 			return fmt.Errorf("conflicting rewrite map entry for %s", e.OldSHA)
 		}
 		oldToNew[e.OldSHA] = e.NewSHA
-		if e.Changed {
-			// Many-to-one is valid when distinct originals rewrite to identical content.
-			if _, ok := newToOld[e.NewSHA]; !ok {
-				newToOld[e.NewSHA] = e.OldSHA
-			}
-		} else if e.OldSHA != e.NewSHA {
+		newToOlds[e.NewSHA] = append(newToOlds[e.NewSHA], e.OldSHA)
+		if !e.Changed && e.OldSHA != e.NewSHA {
 			return fmt.Errorf("unchanged entry maps %s to %s", e.OldSHA, e.NewSHA)
 		}
 	}
@@ -81,51 +77,50 @@ func verifyStagingRewriteResult(sourceDir, stagingDir string, result StagingRewr
 		if hasAttribution(obj.Message) {
 			return fmt.Errorf("attribution remains in rewritten commit %s", sha)
 		}
-		origSHA := sha
-		if old, ok := newToOld[sha]; ok {
-			origSHA = old
+		origSHAs := newToOlds[sha]
+		if len(origSHAs) == 0 {
+			return fmt.Errorf("staging commit %s missing from rewrite map", sha)
 		}
-		mapped, ok := oldToNew[origSHA]
-		if !ok {
-			return fmt.Errorf("staging commit %s (orig %s) missing from rewrite map", sha, origSHA)
-		}
-		if mapped != sha {
-			return fmt.Errorf("staging commit %s does not match mapped SHA %s for original %s", sha, mapped, origSHA)
-		}
-		srcObj, err := readCommitObject(sourceDir, origSHA)
-		if err != nil {
-			return fmt.Errorf("read source commit %s: %w", origSHA, err)
-		}
-		wantMsg := stripAttribution(srcObj.Message)
-		if !bytes.Equal(obj.Message, wantMsg) {
-			return fmt.Errorf("message mismatch for rewritten commit %s (orig %s)", sha, origSHA)
-		}
-		srcParents, err := commitParents(srcObj.Headers)
-		if err != nil {
-			return fmt.Errorf("source commit %s parents: %w", origSHA, err)
-		}
-		gotParents, err := commitParents(obj.Headers)
-		if err != nil {
-			return fmt.Errorf("staging commit %s parents: %w", sha, err)
-		}
-		if len(gotParents) != len(srcParents) {
-			return fmt.Errorf("parent count mismatch for rewritten commit %s (orig %s)", sha, origSHA)
-		}
-		wantHeaders := srcObj.Headers
-		for i := range srcParents {
-			wantParent := oldToNew[srcParents[i]]
-			if wantParent == "" {
-				return fmt.Errorf("source parent %s missing from rewrite map for commit %s", srcParents[i], origSHA)
+		for _, origSHA := range origSHAs {
+			mapped := oldToNew[origSHA]
+			if mapped != sha {
+				return fmt.Errorf("staging commit %s does not match mapped SHA %s for original %s", sha, mapped, origSHA)
 			}
-			if gotParents[i] != wantParent {
-				return fmt.Errorf("parent mismatch for rewritten commit %s (orig %s)", sha, origSHA)
+			srcObj, err := readCommitObject(sourceDir, origSHA)
+			if err != nil {
+				return fmt.Errorf("read source commit %s: %w", origSHA, err)
 			}
-			if wantParent != srcParents[i] {
-				wantHeaders = replaceCommitParent(wantHeaders, srcParents[i], wantParent)
+			wantMsg := stripAttribution(srcObj.Message)
+			if !bytes.Equal(obj.Message, wantMsg) {
+				return fmt.Errorf("message mismatch for rewritten commit %s (orig %s)", sha, origSHA)
 			}
-		}
-		if !bytes.Equal(obj.Headers, wantHeaders) {
-			return fmt.Errorf("headers mismatch for rewritten commit %s (orig %s)", sha, origSHA)
+			srcParents, err := commitParents(srcObj.Headers)
+			if err != nil {
+				return fmt.Errorf("source commit %s parents: %w", origSHA, err)
+			}
+			gotParents, err := commitParents(obj.Headers)
+			if err != nil {
+				return fmt.Errorf("staging commit %s parents: %w", sha, err)
+			}
+			if len(gotParents) != len(srcParents) {
+				return fmt.Errorf("parent count mismatch for rewritten commit %s (orig %s)", sha, origSHA)
+			}
+			wantHeaders := srcObj.Headers
+			for i := range srcParents {
+				wantParent := oldToNew[srcParents[i]]
+				if wantParent == "" {
+					return fmt.Errorf("source parent %s missing from rewrite map for commit %s", srcParents[i], origSHA)
+				}
+				if gotParents[i] != wantParent {
+					return fmt.Errorf("parent mismatch for rewritten commit %s (orig %s)", sha, origSHA)
+				}
+				if wantParent != srcParents[i] {
+					wantHeaders = replaceCommitParent(wantHeaders, srcParents[i], wantParent)
+				}
+			}
+			if !bytes.Equal(obj.Headers, wantHeaders) {
+				return fmt.Errorf("headers mismatch for rewritten commit %s (orig %s)", sha, origSHA)
+			}
 		}
 	}
 

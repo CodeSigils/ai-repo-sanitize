@@ -123,6 +123,19 @@ func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRe
 	if err != nil {
 		return nil, err
 	}
+	afterRefs, err := refFingerprint(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	if len(afterRefs) != len(refs) {
+		return nil, fmt.Errorf("source refs changed during staging rewrite planning")
+	}
+	for name, before := range refs {
+		after, ok := afterRefs[name]
+		if !ok || after != before {
+			return nil, fmt.Errorf("source ref changed during staging rewrite planning: %s", name)
+		}
+	}
 
 	results := make([]StagingRewriteResult, 0, len(branches))
 	for _, ref := range branches {

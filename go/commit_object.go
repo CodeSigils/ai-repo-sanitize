@@ -16,6 +16,26 @@ type CommitObject struct {
 	Message []byte
 }
 
+func isHexOID(b []byte) bool {
+	if len(b) != 40 && len(b) != 64 {
+		return false
+	}
+	for _, c := range b {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func hasNonEmptyHeaderValue(line []byte, key string) bool {
+	prefix := []byte(key + " ")
+	if !bytes.HasPrefix(line, prefix) {
+		return false
+	}
+	return len(line) > len(prefix)
+}
+
 // parseCommitObject splits a raw commit object into header and message bytes.
 // It preserves bytes exactly; callers may reconstruct the object as
 // Headers + "\n" + Message. It fails closed on malformed objects.
@@ -29,22 +49,50 @@ func parseCommitObject(raw []byte) (CommitObject, error) {
 	}
 	headers := raw[:idx]
 	message := raw[idx+2:]
-	if !bytes.HasPrefix(headers, []byte("tree ")) {
-		return CommitObject{}, fmt.Errorf("commit object missing tree header")
-	}
 	// Basic required-header presence checks (byte-level, no normalization).
+	hasTree := false
 	hasAuthor := false
 	hasCommitter := false
 	for _, line := range bytes.Split(headers, []byte("\n")) {
-		if bytes.HasPrefix(line, []byte("author ")) {
-			hasAuthor = true
-		}
-		if bytes.HasPrefix(line, []byte("committer ")) {
-			hasCommitter = true
-		}
-		// continuation lines for multiline headers start with space
 		if len(line) == 0 {
 			return CommitObject{}, fmt.Errorf("commit object contains empty header line")
+		}
+		if line[0] == ' ' {
+			// continuation line; valid only as part of a multiline header like gpgsig,
+			// but we fail closed on gpgsig/mergetag above in real objects; keep strict.
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("tree ")) {
+			value := line[len("tree "):]
+			if !isHexOID(value) {
+				return CommitObject{}, fmt.Errorf("commit object has malformed tree header")
+			}
+			if hasTree {
+				return CommitObject{}, fmt.Errorf("commit object has duplicate tree header")
+			}
+			hasTree = true
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("parent ")) {
+			value := line[len("parent "):]
+			if !isHexOID(value) {
+				return CommitObject{}, fmt.Errorf("commit object has malformed parent header")
+			}
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("author ")) {
+			if !hasNonEmptyHeaderValue(line, "author") {
+				return CommitObject{}, fmt.Errorf("commit object has empty author header")
+			}
+			hasAuthor = true
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("committer ")) {
+			if !hasNonEmptyHeaderValue(line, "committer") {
+				return CommitObject{}, fmt.Errorf("commit object has empty committer header")
+			}
+			hasCommitter = true
+			continue
 		}
 		if bytes.HasPrefix(line, []byte("gpgsig ")) || bytes.Equal(line, []byte("gpgsig")) || bytes.HasPrefix(line, []byte("gpgsig-")) {
 			return CommitObject{}, fmt.Errorf("commit object contains unsupported signature header")
@@ -52,6 +100,15 @@ func parseCommitObject(raw []byte) (CommitObject, error) {
 		if bytes.HasPrefix(line, []byte("mergetag ")) {
 			return CommitObject{}, fmt.Errorf("commit object contains unsupported mergetag header")
 		}
+		// Fail closed on unknown/unsupported non-continuation headers for this
+		// prototype safety gate; encoding/extra-header policy is not proven.
+		if bytes.IndexByte(line, ' ') < 0 {
+			return CommitObject{}, fmt.Errorf("commit object has malformed header line")
+		}
+		return CommitObject{}, fmt.Errorf("commit object contains unsupported header: %s", strings.SplitN(string(line), " ", 2)[0])
+	}
+	if !hasTree {
+		return CommitObject{}, fmt.Errorf("commit object missing tree header")
 	}
 	if !hasAuthor || !hasCommitter {
 		return CommitObject{}, fmt.Errorf("commit object missing author/committer header")

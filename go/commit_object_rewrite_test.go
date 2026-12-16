@@ -147,7 +147,7 @@ func TestRewriteCommitMessageInStagingFailsClosedOnNUL(t *testing.T) {
 func TestBuildRewrittenCommitObjectRejectsMalformedHeaderChange(t *testing.T) {
 	// Guard: helper must not produce an object with altered headers.
 	obj := CommitObject{
-		Headers: []byte("tree deadbeef\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000"),
+		Headers: []byte("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000"),
 		Message: []byte("old\n"),
 	}
 	rebuilt, err := buildRewrittenCommitObject(obj, []byte("new\n"))
