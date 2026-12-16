@@ -50,6 +50,13 @@ func statePath(backup string) (string, error) {
 }
 
 func writeState(backup string, fields map[string]any) error {
+	if err := writeStateFile(backup, fields); err != nil {
+		return fmt.Errorf("could not write rewrite state for phase %v; inspect the backup, worktree and remote before retrying: %w", fields["phase"], err)
+	}
+	return nil
+}
+
+func writeStateFile(backup string, fields map[string]any) error {
 	if backup == "" {
 		return nil
 	}

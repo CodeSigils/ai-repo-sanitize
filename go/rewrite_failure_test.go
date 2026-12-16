@@ -607,7 +607,9 @@ func TestPostPushMarkerFailurePreservesPublishStarted(t *testing.T) {
 	t.Setenv("TEST_MARKER_TMP", temporaryMarker)
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
 	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
-	if err == nil || !report.Pushed || !strings.Contains(err.Error(), temporaryMarker) {
+	if err == nil || !report.Pushed || !strings.Contains(err.Error(), temporaryMarker) ||
+		!strings.Contains(err.Error(), "could not write rewrite state for phase pushed") ||
+		!strings.Contains(err.Error(), "inspect the backup, worktree and remote before retrying") {
 		t.Fatalf("expected post-push marker failure: report=%+v err=%v", report, err)
 	}
 	attempts, err := os.ReadFile(log)

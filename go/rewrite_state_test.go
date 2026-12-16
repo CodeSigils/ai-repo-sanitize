@@ -359,7 +359,7 @@ func TestInitialMarkerWriteFailureRefusesBeforeRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
-	if err == nil || report.Pushed {
+	if err == nil || report.Pushed || !strings.Contains(err.Error(), "phase backup-ready") {
 		t.Fatalf("expected marker failure: report=%+v err=%v", report, err)
 	}
 	for _, repository := range []string{filepath.Join(work, ".git"), remote, backup} {
@@ -396,7 +396,8 @@ func TestPostRewriteMarkerWriteFailurePreservesPreviousMarker(t *testing.T) {
 	t.Setenv("TEST_MARKER_TMP", temporaryMarker)
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
 	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
-	if err == nil || report.Pushed || !strings.Contains(err.Error(), temporaryMarker) {
+	if err == nil || report.Pushed || !strings.Contains(err.Error(), temporaryMarker) ||
+		!strings.Contains(err.Error(), "phase rewritten-unverified") {
 		t.Fatalf("expected marker failure: report=%+v err=%v", report, err)
 	}
 	if local := runGit(t, work, "rev-parse", "refs/heads/master"); local == original {

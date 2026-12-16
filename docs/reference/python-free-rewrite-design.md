@@ -246,6 +246,8 @@ make one push attempt and preserve the original backup:
 `tests/test_integration.py::EndToEndRewriteTest::test_post_push_marker_failure_preserves_publish_started`
 and `go/rewrite_failure_test.go::TestPostPushMarkerFailurePreservesPublishStarted`.
 Other marker-write failure boundaries remain unverified.
+Both implementations report the failed marker phase and advise inspecting the
+backup, worktree and remote before retrying.
 
 Use this checklist to turn the matrix above into gateable work. A row is "green"
 only when the named fixture/test passes on a supported platform and the

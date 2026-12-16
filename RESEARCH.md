@@ -288,7 +288,9 @@ contract changes.
     already held the verified tip. Evidence:
     `tests/test_integration.py::EndToEndRewriteTest::test_post_push_marker_failure_preserves_publish_started`
     and `go/rewrite_failure_test.go::TestPostPushMarkerFailurePreservesPublishStarted`.
-    This is a marker-write failure after a successful local push, not evidence
+    Go now identifies the attempted marker phase and tells the operator to
+    inspect the backup, worktree and remote before retrying, matching Python's
+    recovery guidance. This is a marker-write failure after a successful local push, not evidence
     for interrupted transport, process kill, power loss, or real-host behavior.
 
   - **Post-rewrite marker write failure (2026-12-16, disposable local fixtures)**
