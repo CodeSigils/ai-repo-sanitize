@@ -100,4 +100,45 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("invalid-arg-exit-code", func(t *testing.T) {
+		python := exec.Command("python3", pythonScript, "--bogus")
+		pyOut, pyErr := python.CombinedOutput()
+		pyExit := 0
+		if pyErr != nil {
+			if exitErr, ok := pyErr.(*exec.ExitError); ok {
+				pyExit = exitErr.ExitCode()
+			} else {
+				t.Fatalf("run python verify-urls: %v", pyErr)
+			}
+		}
+
+		bin := filepath.Join(t.TempDir(), "verify-urls")
+		build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/verify-urls")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build go verify-urls: %v\n%s", err, out)
+		}
+		goCmd := exec.Command(bin, "--bogus")
+		goOut, goErr := goCmd.CombinedOutput()
+		goExit := 0
+		if goErr != nil {
+			if exitErr, ok := goErr.(*exec.ExitError); ok {
+				goExit = exitErr.ExitCode()
+			} else {
+				t.Fatalf("run go verify-urls: %v", goErr)
+			}
+		}
+
+		if pyExit != goExit {
+			t.Fatalf("exit mismatch py=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		if pyExit != 2 {
+			t.Fatalf("expected exit 2, got %d\npython:\n%s\ngo:\n%s", pyExit, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": string(pyOut), "go": string(goOut)} {
+			if !strings.Contains(out, "usage error") && !strings.Contains(out, "unknown argument") {
+				t.Fatalf("%s output missing usage/unknown-argument signal:\n%s", name, out)
+			}
+		}
+	})
 }
