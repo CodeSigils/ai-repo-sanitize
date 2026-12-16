@@ -57,6 +57,26 @@ message-mapping parity only; it does **not** prove object-graph rewrite, ref
 selection/update safety, tag/signature/encoding/header preservation, publish
 binding, crash consistency, or a Python-free rewrite path.
 
+An internal, non-wired Go read-only rewrite-candidate planner
+(`planMessageRewrites` in `go/rewrite_plan.go`, package `sanitize`, tests
+only) computes which commits in a verified snapshot would change by applying
+`stripAttribution` over the same safe scan boundary used by Go check/preview
+(`requireRepo` + replacement-ref refusal + `rev-list --all --no-replace-objects`
++ raw commit-object NUL/malformed checks + `log --no-walk=unsorted --stdin`
+message read). It performs no object writes, no ref updates, and does not invoke
+git-filter-repo. Differential/disposable evidence (2026-12-16):
+`go/rewrite_plan_test.go::TestPlanMessageRewritesMatchesPythonOracle` compares
+candidate SHA/original/stripped bytes to Python `strip_attribution` over real
+Git commit objects (clean/human-coauthor/AI/mixed/generated cases);
+`TestPlanMessageRewritesByteSafeInvalidUTF8` proves invalid-UTF-8 message bytes
+are preserved/stripped by bytes with Python-oracle parity;
+`TestPlanMessageRewritesFailsClosedOnNULCommitObject` proves NUL commit-object
+refusal; `TestPlanMessageRewritesCleanRepo` proves no-op clean repos yield no
+candidates. This proves read-only candidate-mapping parity over a disposable
+snapshot only; it does **not** prove object-graph rewrite, tree/parent/author/
+committer/header preservation, tag/signature handling, ref transaction/update
+safety, publish binding, crash consistency, or a Python-free rewrite path.
+
 ## Proposed boundaries and invariants
 
 1. Refuse unsupported repository shapes before changing the source: shallow or
@@ -224,7 +244,7 @@ local gate commands) unless marked otherwise; it is not cutover proof.
 
 | Decision | Existing executable evidence (current) | Remaining proof gaps / required before implementation or cutover |
 | --- | --- | --- |
-| Python-free endpoint | Grounding only: Python is supported path (`src/ai_repo_sanitize/*`, `scripts/*`, canonical gate). Go rewrite is experimental and still delegates to `git-filter-repo` + embedded Python callback (`go/rewrite.go`, `go/patterns.go`). Experimental non-wired Go message-mapping prototype (`go/patterns.go` `stripAttribution`, tests only) matches Python `strip_attribution` on shared fixtures/selected oracle cases (2026-12-16, `go/sanitize_test.go`). | No Python-free rewrite implementation exists (message-mapping parity only; no object-graph rewrite/ref-update/publish). Need reviewed design + exhaustive fixtures, then Go runtime path with no Python/filter-repo/callback, plus supported-platform packaging/install proof. |
+| Python-free endpoint | Grounding only: Python is supported path (`src/ai_repo_sanitize/*`, `scripts/*`, canonical gate). Go rewrite is experimental and still delegates to `git-filter-repo` + embedded Python callback (`go/rewrite.go`, `go/patterns.go`). Experimental non-wired Go message-mapping prototype (`go/patterns.go` `stripAttribution`, tests only) matches Python `strip_attribution` on shared fixtures/selected oracle cases (2026-12-16, `go/sanitize_test.go`). Read-only non-wired Go rewrite-candidate planner (`go/rewrite_plan.go` `planMessageRewrites`, tests only) computes snapshot candidates with the same safe scan boundary and Python-oracle byte parity on disposable repos (2026-12-16, `go/rewrite_plan_test.go`). | No Python-free rewrite implementation exists (message-mapping/candidate-planning parity only; no object-graph rewrite/ref-update/publish). Need reviewed design + exhaustive fixtures, then Go runtime path with no Python/filter-repo/callback, plus supported-platform packaging/install proof. |
 | Snapshot boundary | Python scan refuses replacement refs, disables replacement lookup, captures commit IDs via `rev-list --all --no-replace-objects`, raw-checks objects (NUL/malformed/invalid UTF-8 paths hardened), scans exact snapshot (`--no-walk=unsorted --stdin`), requires required tip present (`src/ai_repo_sanitize/git_utils.py`). Tests: malformed/NUL/invalid-UTF-8 scan/preview/git-output cases (`tests/test_integration.py` MalformedEncodingTest etc.), branch-moved-after-capture snapshot behavior, residual scan bound to verified tip (`tests/test_integration.py`). Go has parallel raw/NUL/refusal behavior and tests. | No atomic namespace-freeze proof. Object/replacement-object visibility at internal timings, concurrent ref transactions, crash/interruption between capture and verification/publish not proven. Go/Python differential parity for snapshot semantics still needed for cutover. |
 | Replacement discipline | Python/Go refuse existing replacement refs and disable replacement lookup; Python rewrite passes explicit refs + `--replace-refs update-no-add` and `GIT_NO_REPLACE_OBJECTS=1` (`src/ai_repo_sanitize/rewrite.py`, `go/rewrite.go`). Evidence: replacement-ref-added-during-filter fail-closed (Python `tests/test_integration.py::EndToEndRewriteTest::test_replacement_added_before_filter_is_not_published_or_lost`, Go `go/rewrite_failure_test.go`). | Replacement-object races at all timings, ref transaction races, and every internal Git read path during rewrite not exhaustively proven. Need fixture matrix for replacement creation at other boundaries and implementation-level audit for Python-free path. |
 | Ref namespace policy | All-ref residual scan and explicit ref handling exist. Python and Go now capture pre/post ref fingerprints (name->OID+symref) around filter-repo and fail closed on unexpected added/deleted/changed refs outside the enumerated rewrite-ref set or replacement refs (Python: `src/ai_repo_sanitize/rewrite.py`, `tests/test_integration.py::EndToEndRewriteTest::test_benign_ref_added_during_filter_is_refused`, `tests/test_integration.py::EndToEndRewriteTest::test_benign_ref_deleted_during_filter_is_refused`; Go: `go/rewrite.go`, `go/rewrite_failure_test.go::TestRewriteRejectsBenignRefAddedDuringFilter`, `go/rewrite_failure_test.go::TestRewriteRejectsBenignRefDeletedDuringFilter`). Disposable fail-closed injection evidence (Python): normal branch ref, tag ref, note ref, remote-tracking ref, custom keep-around ref injected during filter (`tests/test_integration.py` cases named `..._ref_added_during_filter_is_not_published_or_lost`); corrupted injected loose object fails closed. Contract records cases (`docs/reference/go-migration-contract.md` SCAN-01/RW-02). | OID changes to existing allowed refs during rewrite are permitted by design; benign non-attributed OID changes to existing allowed refs, concurrent ref transactions, post-fingerprint/pre-publish races, custom namespaces not fixtured, full namespace freeze, real-remote behavior unproven. |
