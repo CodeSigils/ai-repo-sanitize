@@ -5,6 +5,79 @@ import (
 	"strings"
 )
 
+// LocalApplyPlan is a non-mutating dry-run plan for snapshot-bound local branch
+// apply. Experimental, non-wired.
+type LocalApplyPlan struct {
+	Updates []refUpdate
+}
+
+func planStagingBranchApply(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPlan, error) {
+	scope := classifyRefScope(beforeRefs)
+	if scope.HasUnsupported {
+		return LocalApplyPlan{}, fmt.Errorf("unsupported ref scope for local branch apply: %s", scope.UnsupportedSummary())
+	}
+	branchRefs := map[string]bool{}
+	for _, ref := range scope.Branches {
+		branchRefs[ref] = true
+	}
+	if len(branchRefs) == 0 {
+		return LocalApplyPlan{}, fmt.Errorf("no local branch refs in snapshot")
+	}
+	if len(results) != len(branchRefs) {
+		return LocalApplyPlan{}, fmt.Errorf("rewrite results do not match snapshot branch scope: got %d results for %d branches", len(results), len(branchRefs))
+	}
+	seen := map[string]bool{}
+	byRef := map[string]StagingRewriteResult{}
+	for _, res := range results {
+		name := strings.TrimSpace(res.Branch)
+		if name == "" {
+			return LocalApplyPlan{}, fmt.Errorf("rewrite result has empty branch name")
+		}
+		ref := "refs/heads/" + name
+		if seen[ref] {
+			return LocalApplyPlan{}, fmt.Errorf("duplicate rewrite result for %s", ref)
+		}
+		seen[ref] = true
+		before, ok := beforeRefs[ref]
+		if !ok {
+			return LocalApplyPlan{}, fmt.Errorf("rewrite result does not match snapshot branch scope: %s", ref)
+		}
+		if res.OldTip != before.oid {
+			return LocalApplyPlan{}, fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, before.oid, res.OldTip)
+		}
+		byRef[ref] = res
+	}
+	for ref := range branchRefs {
+		if !seen[ref] {
+			return LocalApplyPlan{}, fmt.Errorf("missing rewrite result for snapshot branch: %s", ref)
+		}
+	}
+
+	afterRefs, err := refFingerprint(sourceDir)
+	if err != nil {
+		return LocalApplyPlan{}, err
+	}
+	if !sameRefFingerprint(beforeRefs, afterRefs) {
+		return LocalApplyPlan{}, fmt.Errorf("source refs changed before apply (snapshot mismatch)")
+	}
+
+	for _, ref := range scope.Branches {
+		res := byRef[ref]
+		if err := verifyStagingRewriteResult(sourceDir, stagingDir, res); err != nil {
+			return LocalApplyPlan{}, fmt.Errorf("verify before apply (%s): %w", res.Branch, err)
+		}
+	}
+
+	updates := make([]refUpdate, 0, len(scope.Branches))
+	for _, ref := range scope.Branches {
+		res := byRef[ref]
+		// Include unchanged refs too so the transaction CAS-checks every known
+		// source branch ref. This does not freeze creation of new refs.
+		updates = append(updates, refUpdate{Ref: ref, Old: res.OldTip, New: res.NewTip})
+	}
+	return LocalApplyPlan{Updates: updates}, nil
+}
+
 // applyStagingRewriteToSourceBranches applies verified staging-rewrite results
 // to local source branch refs as a single compare-and-swap transaction.
 // Experimental, non-wired: no publish, no backup orchestration, no CLI.
@@ -20,69 +93,21 @@ import (
 //   - on transaction/post-apply verification failure, refs may already have changed;
 //     callers must not retry blindly without inspection
 func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) error {
-	scope := classifyRefScope(beforeRefs)
-	if scope.HasUnsupported {
-		return fmt.Errorf("unsupported ref scope for local branch apply: %s", scope.UnsupportedSummary())
-	}
-	branchRefs := map[string]bool{}
-	for _, ref := range scope.Branches {
-		branchRefs[ref] = true
-	}
-	if len(branchRefs) == 0 {
-		return fmt.Errorf("no local branch refs in snapshot")
-	}
-	if len(results) != len(branchRefs) {
-		return fmt.Errorf("rewrite results do not match snapshot branch scope: got %d results for %d branches", len(results), len(branchRefs))
-	}
-	seen := map[string]bool{}
-	byRef := map[string]StagingRewriteResult{}
-	for _, res := range results {
-		name := strings.TrimSpace(res.Branch)
-		if name == "" {
-			return fmt.Errorf("rewrite result has empty branch name")
-		}
-		ref := "refs/heads/" + name
-		if seen[ref] {
-			return fmt.Errorf("duplicate rewrite result for %s", ref)
-		}
-		seen[ref] = true
-		before, ok := beforeRefs[ref]
-		if !ok {
-			return fmt.Errorf("rewrite result does not match snapshot branch scope: %s", ref)
-		}
-		if res.OldTip != before.oid {
-			return fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, before.oid, res.OldTip)
-		}
-		byRef[ref] = res
-	}
-	for ref := range branchRefs {
-		if !seen[ref] {
-			return fmt.Errorf("missing rewrite result for snapshot branch: %s", ref)
-		}
-	}
-
-	afterRefs, err := refFingerprint(sourceDir)
+	plan, err := planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
 	if err != nil {
 		return err
 	}
-	if !sameRefFingerprint(beforeRefs, afterRefs) {
-		return fmt.Errorf("source refs changed before apply (snapshot mismatch)")
-	}
-
-	for _, ref := range scope.Branches {
-		res := byRef[ref]
-		if err := verifyStagingRewriteResult(sourceDir, stagingDir, res); err != nil {
-			return fmt.Errorf("verify before apply (%s): %w", res.Branch, err)
-		}
-	}
-
-	updates := make([]refUpdate, 0, len(scope.Branches))
+	updates := plan.Updates
 	needsObjectTransfer := false
-	for _, ref := range scope.Branches {
-		res := byRef[ref]
-		updates = append(updates, refUpdate{Ref: ref, Old: res.OldTip, New: res.NewTip})
+	byRef := map[string]StagingRewriteResult{}
+	for _, res := range results {
+		byRef["refs/heads/"+strings.TrimSpace(res.Branch)] = res
+	}
+	for _, ref := range updates {
+		res := byRef[ref.Ref]
 		if res.NewTip != res.OldTip {
 			needsObjectTransfer = true
+			break
 		}
 	}
 	if !needsObjectTransfer {
@@ -93,8 +118,8 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 	// transaction. This mutates object storage but not refs; if it fails, refs
 	// remain unchanged.
 	transferred := map[string]bool{}
-	for _, ref := range scope.Branches {
-		res := byRef[ref]
+	for _, ref := range updates {
+		res := byRef[ref.Ref]
 		for _, e := range res.Entries {
 			if e.OldSHA == e.NewSHA || transferred[e.NewSHA] {
 				continue

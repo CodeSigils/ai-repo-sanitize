@@ -432,3 +432,56 @@ func TestApplyStagingRewriteToSourceBranchesReportsUncertainWhenNewRefAppearsPos
 		t.Fatalf("expected ref changed: got %s want %s", got, results[0].NewTip)
 	}
 }
+
+func TestPlanStagingBranchApplyIsReadOnlyAndIncludesUnchangedRefs(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	root := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "branch", "clean")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planStagingBranchApply(src, staging, results, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Updates) != 2 {
+		t.Fatalf("expected 2 updates (including unchanged), got %d", len(plan.Updates))
+	}
+	var sawClean, sawMaster bool
+	for _, u := range plan.Updates {
+		switch u.Ref {
+		case "refs/heads/clean":
+			sawClean = true
+			if u.Old != root || u.New != root {
+				t.Fatalf("clean should be unchanged: %+v", u)
+			}
+		case "refs/heads/master":
+			sawMaster = true
+			if u.Old == u.New {
+				t.Fatalf("master should change: %+v", u)
+			}
+		}
+	}
+	if !sawClean || !sawMaster {
+		t.Fatalf("missing refs: clean=%v master=%v", sawClean, sawMaster)
+	}
+	// Read-only: source refs unchanged.
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, after) {
+		t.Fatalf("plan mutated source refs")
+	}
+}
