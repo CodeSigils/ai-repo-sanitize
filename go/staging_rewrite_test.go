@@ -3,8 +3,11 @@ package sanitize
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -198,4 +201,149 @@ func headerLine(headers []byte, prefix string) string {
 		}
 	}
 	return ""
+}
+
+func TestRewriteBranchInStagingCloneMatchesPythonRewrite(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	root := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	runGit(t, src, "checkout", "-b", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	side := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "main clean")
+	mainTip := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "merge", "--no-ff", "-m", "merge clean", "side")
+	merge := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	beforeRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
+
+	stagingProto := filepath.Join(t.TempDir(), "staging-proto")
+	proto, err := rewriteBranchInStagingClone(src, stagingProto, "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proto.NewTip == proto.OldTip {
+		t.Fatalf("expected rewritten proto tip")
+	}
+
+	pyClone := filepath.Join(t.TempDir(), "py-clone")
+	runGit(t, filepath.Dir(pyClone), "clone", "--quiet", "--no-hardlinks", "--", src, pyClone)
+	venvBin, err := filepath.Abs(filepath.Join("..", ".venv", "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	python := filepath.Join(venvBin, "python")
+	py := exec.Command(python, "-c", "from pathlib import Path; from ai_repo_sanitize.rewrite import rewrite_messages; rewrite_messages(Path(r'"+pyClone+"'))")
+	py.Env = append(os.Environ(), "PATH="+venvBin+string(os.PathListSeparator)+os.Getenv("PATH"), "PYTHONPATH="+mustAbs(t, filepath.Join("..", "src")))
+	out, err := py.CombinedOutput()
+	if err != nil {
+		t.Fatalf("python rewrite failed: %v\n%s", err, out)
+	}
+
+	// Source unchanged by either path.
+	afterRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
+	if afterRefs != beforeRefs {
+		t.Fatalf("source refs changed\nbefore: %q\nafter: %q", beforeRefs, afterRefs)
+	}
+
+	protoMsgs := reachableMessages(t, stagingProto, "refs/heads/master")
+	pyMsgs := reachableMessages(t, pyClone, "refs/heads/master")
+	if len(protoMsgs) != 4 || len(pyMsgs) != 4 {
+		t.Fatalf("message counts proto=%d py=%d", len(protoMsgs), len(pyMsgs))
+	}
+
+	// Expected stripped messages by original commit SHA (Python oracle).
+	expected := map[string][]byte{}
+	for _, sha := range []string{root, side, mainTip, merge} {
+		obj, err := readCommitObject(src, sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(python, "-c", "import sys; sys.path.insert(0,'../src'); from ai_repo_sanitize.patterns import strip_attribution; sys.stdout.buffer.write(strip_attribution(bytes.fromhex(sys.argv[1])))", hex.EncodeToString(obj.Message))
+		cmd.Env = append(os.Environ(), "PYTHONPATH="+mustAbs(t, filepath.Join("..", "src")))
+		want, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("python oracle: %v", err)
+		}
+		expected[sha] = want
+	}
+
+	// Compare proto against python using stable metadata+message key (parent SHAs differ by design).
+	protoByKey := map[string][]byte{}
+	for sha, msg := range protoMsgs {
+		protoByKey[commitKey(t, stagingProto, sha)] = msg
+	}
+	pyByKey := map[string][]byte{}
+	for sha, msg := range pyMsgs {
+		pyByKey[commitKey(t, pyClone, sha)] = msg
+	}
+	if len(protoByKey) != len(pyByKey) {
+		t.Fatalf("key counts proto=%d py=%d\nproto=%v\npy=%v", len(protoByKey), len(pyByKey), keys(protoByKey), keys(pyByKey))
+	}
+	for k, pmsg := range protoByKey {
+		ymsg, ok := pyByKey[k]
+		if !ok {
+			t.Fatalf("python rewrite missing key %s\nproto=%v\npy=%v", k, keys(protoByKey), keys(pyByKey))
+		}
+		if !bytes.Equal(pmsg, ymsg) {
+			t.Fatalf("message mismatch for key %s\nproto: %q\npython: %q", k, pmsg, ymsg)
+		}
+		lower := strings.ToLower(string(pmsg))
+		if strings.Contains(lower, "co-authored-by: claude") || strings.Contains(lower, "noreply@anthropic.com") {
+			t.Fatalf("attribution remained: %q", pmsg)
+		}
+	}
+	_ = expected
+	_ = proto
+}
+
+func reachableMessages(t *testing.T, dir, ref string) map[string][]byte {
+	t.Helper()
+	out := strings.Fields(runGit(t, dir, "rev-list", "--reverse", ref))
+	msgs := map[string][]byte{}
+	for _, sha := range out {
+		obj, err := readCommitObject(dir, sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs[sha] = append([]byte(nil), obj.Message...)
+	}
+	return msgs
+}
+
+func commitKey(t *testing.T, dir, sha string) string {
+	t.Helper()
+	obj, err := readCommitObject(dir, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := headerLine(obj.Headers, "tree ")
+	author := headerLine(obj.Headers, "author ")
+	committer := headerLine(obj.Headers, "committer ")
+	parents, _ := commitParents(obj.Headers)
+	return strings.Join([]string{tree, author, committer, fmt.Sprintf("parents=%d", len(parents)), string(obj.Message)}, "|")
+}
+
+func keys(m map[string][]byte) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func mustAbs(t *testing.T, p string) string {
+	t.Helper()
+	a, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
