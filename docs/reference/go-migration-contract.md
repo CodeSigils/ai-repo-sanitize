@@ -36,6 +36,14 @@ to a symbolic ref during filter-repo and verify refusal and an unchanged remote:
 and `go/rewrite_failure_test.go::TestRewriteRejectsSymbolicRefChangeDuringFilter`.
 This does not prevent changes after the fingerprint comparison.
 
+For publish binding, a disposable fixture in each implementation lets the
+local remote accept the verified tip and then makes the push command report an
+error. Both report that the outcome may be unknown, make one push attempt, and
+leave a `publish-started` marker with the old and verified tips:
+`tests/test_integration.py::EndToEndRewriteTest::test_push_accepted_then_error_reports_ambiguous_outcome`
+and `go/rewrite_failure_test.go::TestRewritePushAcceptedThenErrorReportsAmbiguousOutcome`.
+This simulates a lost result after acceptance, not a mid-transport failure.
+
 For RW-02, both implementations now pass an explicit list of refs with
 replacement lookup disabled and select `--replace-refs update-no-add`. In
 disposable tests, a replacement ref introduced after enumeration survives

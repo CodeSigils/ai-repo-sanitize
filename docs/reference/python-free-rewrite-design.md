@@ -217,6 +217,13 @@ and `go/rewrite_failure_test.go::TestRewriteRejectsSymbolicRefChangeDuringFilter
 OID changes to selected refs and changes after the fingerprint check remain
 outside this evidence.
 
+For the publish boundary, disposable Python and Go fixtures simulate a lost
+client result after a local remote accepts the verified tip. Both report an
+unknown outcome, do not retry, and leave the `publish-started` marker:
+`tests/test_integration.py::EndToEndRewriteTest::test_push_accepted_then_error_reports_ambiguous_outcome`
+and `go/rewrite_failure_test.go::TestRewritePushAcceptedThenErrorReportsAmbiguousOutcome`.
+Mid-transport interruption and real-host behavior remain unproven.
+
 Use this checklist to turn the matrix above into gateable work. A row is "green"
 only when the named fixture/test passes on a supported platform and the
 contract/docs record the same claim. Disposable local fixtures only; no real

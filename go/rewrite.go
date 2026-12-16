@@ -346,7 +346,7 @@ func Rewrite(p Plan) (Report, error) {
 			return r, err
 		}
 		if _, err := git(work, "push", "--force-with-lease="+ref+":"+expectedRemote, "origin", verifiedTip+":"+ref); err != nil {
-			return r, err
+			return r, fmt.Errorf("git push failed; outcome may be unknown; inspect the remote before retrying: %w", err)
 		}
 		r.Pushed = true
 		if err := writeState(p.Backup, map[string]any{

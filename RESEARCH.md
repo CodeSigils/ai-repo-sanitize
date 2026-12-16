@@ -280,6 +280,18 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Accepted push with failed client result (2026-12-16, disposable local
+    fixtures)** — A wrapper let a push to a local bare remote succeed, then
+    returned an error to the caller. Python and Go both stopped without retrying,
+    retained `publish-started` with the original remote and verified tips, and
+    the remote held the verified tip. Their errors now explicitly say the
+    outcome may be unknown and direct the operator to inspect the remote before
+    retrying. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_push_accepted_then_error_reports_ambiguous_outcome`
+    and `go/rewrite_failure_test.go::TestRewritePushAcceptedThenErrorReportsAmbiguousOutcome`.
+    This simulates a lost result after successful local push; it does not prove
+    mid-transport interruption, power-loss, or real-host behavior.
+
   - **Symbolic-ref change during rewrite (2026-12-16, disposable local fixtures)**
     — A wrapper changed an enumerated direct branch ref into a symbolic ref
     after filter-repo. Before the fix, both Python and Go accepted the change

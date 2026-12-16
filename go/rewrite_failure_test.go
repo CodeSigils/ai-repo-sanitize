@@ -536,6 +536,51 @@ func TestRewriteRejectsSHA256Repository(t *testing.T) {
 	}
 }
 
+func TestRewritePushAcceptedThenErrorReportsAmbiguousOutcome(t *testing.T) {
+	if _, err := exec.LookPath("git-filter-repo"); err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, work, remote := leaseFixture(t)
+	before := runGit(t, work, "rev-parse", "HEAD")
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = push ]; then printf 'push\\n' >> \"$TEST_PUSH_LOG\"; \"$TEST_REAL_GIT\" \"$@\" || exit $?; echo 'simulated lost response' >&2; exit 23; fi; done\nexec \"$TEST_REAL_GIT\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(fake, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "push-attempts")
+	t.Setenv("TEST_REAL_GIT", realGit)
+	t.Setenv("TEST_PUSH_LOG", log)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	backup := filepath.Join(root, "backup.git")
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+	if err == nil || report.Pushed || !strings.Contains(err.Error(), "outcome may be unknown") {
+		t.Fatalf("expected ambiguous push error: report=%+v err=%v", report, err)
+	}
+	attempts, err := os.ReadFile(log)
+	if err != nil || string(attempts) != "push\n" {
+		t.Fatalf("push attempts=%q err=%v", attempts, err)
+	}
+	data, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	remoteTip := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master")
+	if state["phase"] != "publish-started" || state["expected_remote"] != before || remoteTip == before || state["verified_tip"] != remoteTip {
+		t.Fatalf("state=%v remote=%s original=%s", state, remoteTip, before)
+	}
+}
+
 func TestRewritePushFailureRecordsPublishStartedMarker(t *testing.T) {
 	filter, err := exec.LookPath("git-filter-repo")
 	if err != nil {

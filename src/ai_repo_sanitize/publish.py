@@ -45,7 +45,10 @@ def force_push(
     )
     result = git(work, "push", lease, "origin", target, check=False)
     if result.returncode:
-        raise GitError(f"git push failed: {(result.stderr or result.stdout).strip()}")
+        raise GitError(
+            "git push failed; outcome may be unknown; inspect the remote before retrying: "
+            f"{(result.stderr or result.stdout).strip()}"
+        )
 
 
 def publish(

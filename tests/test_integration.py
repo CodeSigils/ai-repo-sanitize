@@ -509,6 +509,49 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertEqual(state["verified_tip"], local)
         self.assertEqual(state["before_tree"], state["after_tree"])
 
+    def test_push_accepted_then_error_reports_ambiguous_outcome(self) -> None:
+        import json
+
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        fake = self.root / "fake-ambiguous-push"
+        fake.mkdir()
+        wrapper = fake / "git"
+        wrapper.write_text(
+            '#!/bin/sh\nfor arg in "$@"; do if [ "$arg" = "push" ]; then '
+            'printf "push\\n" >> "$TEST_PUSH_LOG"; "$TEST_GIT" "$@" || exit $?; '
+            'echo "simulated lost response" >&2; exit 23; fi; done\n'
+            'exec "$TEST_GIT" "$@"\n', encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        log = self.root / "push-attempts"
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_GIT": str(real_git), "TEST_PUSH_LOG": str(log),
+        })
+        backup = self.root / "backup-ambiguous-push.git"
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("outcome may be unknown", result.stderr)
+        self.assertEqual(log.read_text(encoding="utf-8").splitlines(), ["push"])
+        state = json.loads(backup.with_name(backup.name + ".rewrite-state.json").read_text())
+        remote = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(state["phase"], "publish-started")
+        self.assertEqual(state["expected_remote"], original)
+        self.assertNotEqual(remote, original)
+        self.assertEqual(remote, state["verified_tip"])
+
     def test_replacement_added_before_filter_is_not_published_or_lost(self) -> None:
         before = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
