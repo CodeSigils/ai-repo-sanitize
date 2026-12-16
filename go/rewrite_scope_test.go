@@ -26,3 +26,22 @@ func TestAnalyzeRewriteScope(t *testing.T) {
 		t.Fatalf("branches=%v", r.RefScope.Branches)
 	}
 }
+
+func TestAnalyzeRewriteScopeReportsUnsupportedRefs(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "--initial-branch", "master")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "user.email", "t@example.com")
+	runGit(t, dir, "commit", "--allow-empty", "-m", "root")
+	runGit(t, dir, "tag", "v1")
+	r, err := analyzeRewriteScope(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.RefScope.HasUnsupported {
+		t.Fatal("expected unsupported")
+	}
+	if len(r.RefScope.Tags) != 1 {
+		t.Fatalf("tags=%v", r.RefScope.Tags)
+	}
+}
