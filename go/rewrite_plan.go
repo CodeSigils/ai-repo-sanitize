@@ -25,12 +25,14 @@ func planMessageRewrites(dir string) ([]MessageRewriteCandidate, error) {
 	if err != nil {
 		return nil, err
 	}
+	shaList := strings.Fields(string(ids))
+	objs, err := readCommitObjectsBatch(dir, shaList)
+	if err != nil {
+		return nil, err
+	}
 	candidates := []MessageRewriteCandidate{}
-	for _, sha := range strings.Fields(string(ids)) {
-		obj, err := readCommitObject(dir, sha)
-		if err != nil {
-			return nil, err
-		}
+	for i, sha := range shaList {
+		obj := objs[i]
 		stripped := stripAttribution(obj.Message)
 		if !bytes.Equal(obj.Message, stripped) {
 			candidates = append(candidates, MessageRewriteCandidate{

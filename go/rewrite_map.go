@@ -75,13 +75,15 @@ func planRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string
 	if err != nil {
 		return nil, nil, err
 	}
+	shaList := strings.Fields(string(ids))
+	objs, err := readCommitObjectsBatch(sourceDir, shaList)
+	if err != nil {
+		return nil, nil, err
+	}
 	entries := []RewriteMapEntry{}
 	oldToNew := map[string]string{}
-	for _, sha := range strings.Fields(string(ids)) {
-		obj, err := readCommitObject(sourceDir, sha)
-		if err != nil {
-			return nil, nil, err
-		}
+	for i, sha := range shaList {
+		obj := objs[i]
 		parents, err := commitParents(obj.Headers)
 		if err != nil {
 			return nil, nil, fmt.Errorf("commit %s: %w", sha, err)

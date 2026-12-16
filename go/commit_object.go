@@ -1,9 +1,12 @@
 package sanitize
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -180,4 +183,78 @@ func readCommitObject(dir, sha string) (CommitObject, error) {
 		return CommitObject{}, fmt.Errorf("commit %s: %w", strings.TrimSpace(sha), err)
 	}
 	return obj, nil
+}
+
+func readCommitObjectsBatch(dir string, shas []string) ([]CommitObject, error) {
+	if len(shas) == 0 {
+		return nil, nil
+	}
+	cmd := exec.Command("git", "--no-replace-objects", "-C", dir, "cat-file", "--batch")
+	cmd.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(stdout)
+	objs := make([]CommitObject, 0, len(shas))
+	for i, sha := range shas {
+		headerLine, err := reader.ReadString('\n')
+		if err != nil {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch header for %s: %w: %s", sha, err, strings.TrimSpace(stderr.String()))
+		}
+		headerLine = strings.TrimSuffix(headerLine, "\n")
+		parts := strings.SplitN(headerLine, " ", 3)
+		if len(parts) == 2 && parts[1] == "missing" {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: missing object %s", sha)
+		}
+		if len(parts) != 3 {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: malformed header %q", headerLine)
+		}
+		if parts[1] != "commit" {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: expected commit for %s, got %s", sha, parts[1])
+		}
+		size, err := strconv.Atoi(parts[2])
+		if err != nil || size < 0 {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: invalid size for %s: %q", sha, parts[2])
+		}
+		raw := make([]byte, size+1)
+		if _, err := io.ReadFull(reader, raw); err != nil {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: read %s: %w", sha, err)
+		}
+		if raw[size] != '\n' {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: missing trailing newline for %s", sha)
+		}
+		raw = raw[:size]
+		obj, err := parseCommitObject(raw)
+		if err != nil {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("commit %s: %w", sha, err)
+		}
+		_ = i
+		objs = append(objs, obj)
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return objs, nil
 }

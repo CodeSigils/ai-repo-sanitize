@@ -587,3 +587,14 @@ the 200-commit linear case. Peak RSS was not captured (`/usr/bin/time`/strace
 unavailable in this environment). This is baseline evidence only (single
 iteration, synthetic disposable repos, no cross-platform claim); it supports
 evaluating a bounded `git cat-file --batch` reader before any optimization.
+
+After bounded `git cat-file --batch` read path (`readCommitObjectsBatch` in
+`go/commit_object.go`, used by `planRewriteMap`/`planMessageRewrites`; verifier
+still reads per-commit), same command/environment (2026-12-16):
+
+- `BenchmarkPlanRewriteMapLinear200`: `310215043 ns/op` (~310 ms), 1 iteration.
+- `BenchmarkPlanRewriteMapMergeHeavy50`: `236431252 ns/op` (~236 ms), 1 iteration.
+
+This reduces per-commit read subprocesses to one batch process per plan; changed
+object writes remain one `hash-object` per changed commit. Same safety/parsing
+invariants and tests pass (`go test -count=1 ./...`).
