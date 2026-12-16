@@ -81,7 +81,8 @@ and request retries. A differential fixture checks Unicode whitespace and
 line boundaries, including a fenced example. A Go differential test
 (`go/verify_urls_port_test.go`) compares Python and Go on a disposable fixture
 root served by a local HTTP server for a reachable URL pass case, a redirect
-(302) URL pass case, an unreachable HTTP 404 failure case, and invalid-argument
+(302) URL pass case, mixed Markdown and bare URLs with a duplicate and an
+ignored inline-code URL, an unreachable HTTP 404 failure case, and invalid-argument
 exit-code parity (`--root`; Python `--root` added for fixture targeting,
 defaulting to the script repository as before). Network error messages, full
 extraction, and broader redirect/error-shape parity have not been

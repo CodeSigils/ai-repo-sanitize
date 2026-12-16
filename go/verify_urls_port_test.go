@@ -122,6 +122,26 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("mixed-markdown-and-bare-urls", func(t *testing.T) {
+		root := t.TempDir()
+		content := "[linked](" + server.URL + "/ok) and bare " + server.URL + "/redirect\n" +
+			"Duplicate [link](" + server.URL + "/ok). Inline `" + server.URL + "/missing`\n"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 0 {
+			t.Fatalf("expected both exits 0, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		want := "  [ok] README.md: " + server.URL + "/ok\n" +
+			"  [ok] README.md: " + server.URL + "/ok\n" +
+			"  [ok] README.md: " + server.URL + "/redirect\n" +
+			"verify-urls: PASS (2 unique URLs reachable)\n"
+		if pyOut != want || goOut != want {
+			t.Fatalf("unexpected output\nwant:\n%s\npython:\n%s\ngo:\n%s", want, pyOut, goOut)
+		}
+	})
+
 	t.Run("invalid-arg-exit-code", func(t *testing.T) {
 		python := exec.Command("python3", pythonScript, "--bogus")
 		pyOut, pyErr := python.CombinedOutput()
