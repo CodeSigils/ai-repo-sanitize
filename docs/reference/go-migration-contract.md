@@ -80,11 +80,12 @@ offline tests for extraction, hidden files, HEAD-to-GET fallback, failures,
 and request retries. A differential fixture checks Unicode whitespace and
 line boundaries, including a fenced example. A Go differential test
 (`go/verify_urls_port_test.go`) compares Python and Go on a disposable fixture
-root served by a local HTTP server for a reachable URL pass case, an
-unreachable HTTP 404 failure case, and invalid-argument exit-code parity
-(`--root`; Python `--root` added for fixture targeting, defaulting to the
-script repository as before). Network error messages and full extraction and
-redirect parity have not been established. None of the Go ports replaces a
+root served by a local HTTP server for a reachable URL pass case, a redirect
+(302) URL pass case, an unreachable HTTP 404 failure case, and invalid-argument
+exit-code parity (`--root`; Python `--root` added for fixture targeting,
+defaulting to the script repository as before). Network error messages, full
+extraction, and broader redirect/error-shape parity have not been
+established. None of the Go ports replaces a
 hook or workflow command. An experimental pull-request readiness checker at
 `go/cmd/check-pr-readiness` has differential tests with a fake GitHub CLI
 (`go/cmd/check-pr-readiness/main_test.go`) for passing, blocked, missing-check
