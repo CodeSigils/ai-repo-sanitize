@@ -570,3 +570,20 @@ unknown`), then asserts `nudge-started` marker fields (version, phase, pushed,
 branch, remote_url, work_dir, backup_dir, verified_tip, expected_remote,
 before/after trees) and that `completed` is not written. Passes under
 `go test -race ./...`.
+
+## Performance baseline (prototype, 2026-12-16)
+
+Measured on Linux amd64 (`13th Gen Intel(R) Core(TM) i7-13700K`), `go1.27.5`,
+`go -C go test -run '^$' -bench 'BenchmarkPlanRewriteMapLinear200|BenchmarkPlanRewriteMapMergeHeavy50' -benchtime=1x -count=1 .`:
+
+- `BenchmarkPlanRewriteMapLinear200` (200 commits, ~20% messages rewritten): `444154787 ns/op` (~444 ms), 1 iteration.
+- `BenchmarkPlanRewriteMapMergeHeavy50` (151 commits, 50 merge commits, every side commit rewritten): `339813706 ns/op` (~340 ms), 1 iteration.
+
+Subprocess count was not directly instrumented in this run; structural estimate
+from `planRewriteMap` path is roughly `~24 + N_reads + M_writes` git subprocesses
+(requireRepo/config/ref checks + rev-list/cat-file snapshot + one `git cat-file
+commit` per commit + one `git hash-object -w` per changed commit), i.e. ~244 for
+the 200-commit linear case. Peak RSS was not captured (`/usr/bin/time`/strace
+unavailable in this environment). This is baseline evidence only (single
+iteration, synthetic disposable repos, no cross-platform claim); it supports
+evaluating a bounded `git cat-file --batch` reader before any optimization.
