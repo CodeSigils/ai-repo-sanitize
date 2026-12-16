@@ -198,6 +198,21 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("unreadable-doc-fails", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "docs", "bad.md"), []byte("http://example.com/\xff\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		want := "  [FAIL] unreadable doc: docs/bad.md (UnicodeDecodeError)\nverify-urls: FAIL (1 of 1 references unreachable)\n"
+		if exits != 101 || pyOut != want || goOut != want {
+			t.Fatalf("expected matching failure; py=%d go=%d\nwant:\n%s\npython:\n%s\ngo:\n%s", exits/100, exits%100, want, pyOut, goOut)
+		}
+	})
+
 	t.Run("invalid-arg-exit-code", func(t *testing.T) {
 		python := exec.Command("python3", pythonScript, "--bogus")
 		pyOut, pyErr := python.CombinedOutput()

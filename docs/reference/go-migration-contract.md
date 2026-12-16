@@ -143,7 +143,7 @@ line boundaries, including a fenced example. A Go differential test
 root served by a local HTTP server for a reachable URL pass case, a redirect
 (302) URL pass case, a HEAD 405 to GET fallback, mixed Markdown and bare URLs
 with a duplicate and an ignored inline-code URL, an unreachable HTTP 404 failure
-case, and invalid-argument
+case, an invalid-UTF-8 unreadable-doc failure case, and invalid-argument
 exit-code parity (`--root`; Python `--root` added for fixture targeting,
 defaulting to the script repository as before). A bound, non-listening local
 socket fixture verifies matching connection-refused `URLError` output and exit
