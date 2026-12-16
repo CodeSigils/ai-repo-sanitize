@@ -203,6 +203,135 @@ func headerLine(headers []byte, prefix string) string {
 	return ""
 }
 
+func TestRewriteAllBranchesInStagingCloneRewritesSharedMap(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	root := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	runGit(t, src, "checkout", "-b", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	side := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "main clean")
+	mainTip := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "merge", "--no-ff", "-m", "merge clean", "side")
+	merge := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+
+	runGit(t, src, "checkout", "-b", "clean", root)
+
+	beforeRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/")
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("results=%d want 3", len(results))
+	}
+	byBranch := map[string]StagingRewriteResult{}
+	for _, r := range results {
+		byBranch[r.Branch] = r
+	}
+	for _, name := range []string{"clean", "master", "side"} {
+		if _, ok := byBranch[name]; !ok {
+			t.Fatalf("missing branch result %s: %#v", name, byBranch)
+		}
+	}
+	if byBranch["clean"].OldTip != root || byBranch["clean"].NewTip != root {
+		t.Fatalf("clean branch changed: %#v", byBranch["clean"])
+	}
+	if byBranch["side"].OldTip != side || byBranch["side"].NewTip == side {
+		t.Fatalf("side branch not rewritten as expected: %#v", byBranch["side"])
+	}
+	if byBranch["master"].OldTip != merge || byBranch["master"].NewTip == merge {
+		t.Fatalf("master branch not rewritten as expected: %#v", byBranch["master"])
+	}
+
+	// Shared map: master's rewritten side parent must equal side branch new tip.
+	masterObj, err := readCommitObject(staging, byBranch["master"].NewTip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parents, _ := commitParents(masterObj.Headers)
+	if len(parents) != 2 {
+		t.Fatalf("master parents=%v", parents)
+	}
+	if parents[1] != byBranch["side"].NewTip {
+		t.Fatalf("master merge side parent=%s want %s", parents[1], byBranch["side"].NewTip)
+	}
+	if parents[0] != mainTip {
+		t.Fatalf("master main parent=%s want %s", parents[0], mainTip)
+	}
+
+	// Source unchanged.
+	afterRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/")
+	if afterRefs != beforeRefs {
+		t.Fatalf("source refs changed\nbefore: %q\nafter: %q", beforeRefs, afterRefs)
+	}
+	// Staging branches updated.
+	if got := strings.TrimSpace(runGit(t, staging, "rev-parse", "refs/heads/clean")); got != root {
+		t.Fatalf("staging clean=%s want %s", got, root)
+	}
+	if got := strings.TrimSpace(runGit(t, staging, "rev-parse", "refs/heads/side")); got != byBranch["side"].NewTip {
+		t.Fatalf("staging side=%s want %s", got, byBranch["side"].NewTip)
+	}
+	if got := strings.TrimSpace(runGit(t, staging, "rev-parse", "refs/heads/master")); got != byBranch["master"].NewTip {
+		t.Fatalf("staging master=%s want %s", got, byBranch["master"].NewTip)
+	}
+
+	// No attribution remains in rewritten reachable histories.
+	for _, ref := range []string{"refs/heads/master", "refs/heads/side"} {
+		for _, sha := range strings.Fields(runGit(t, staging, "rev-list", ref)) {
+			obj, err := readCommitObject(staging, sha)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lower := strings.ToLower(string(obj.Message))
+			if strings.Contains(lower, "co-authored-by: claude") || strings.Contains(lower, "noreply@anthropic.com") {
+				t.Fatalf("attribution remained in %s %s: %q", ref, sha, obj.Message)
+			}
+		}
+	}
+}
+
+func TestRewriteAllBranchesInStagingCloneFailsClosedOnTagRef(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "tag", "v1")
+	beforeRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
+	staging := filepath.Join(t.TempDir(), "staging")
+	_, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err == nil || !strings.Contains(err.Error(), "unsupported ref present") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	afterRefs := runGit(t, src, "for-each-ref", "--format=%(refname) %(objectname)")
+	if afterRefs != beforeRefs {
+		t.Fatalf("source refs changed\nbefore: %q\nafter: %q", beforeRefs, afterRefs)
+	}
+}
+
+func TestRewriteAllBranchesInStagingCloneFailsClosedOnRemoteTrackingRef(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	head := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "update-ref", "refs/remotes/origin/master", head)
+	staging := filepath.Join(t.TempDir(), "staging")
+	_, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err == nil || !strings.Contains(err.Error(), "unsupported ref present") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestRewriteBranchInStagingCloneMatchesPythonRewrite(t *testing.T) {
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")
