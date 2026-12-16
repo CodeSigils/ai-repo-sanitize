@@ -79,7 +79,7 @@ func TestPreflightRejectsGitObjectDirectoryBeforeMutation(t *testing.T) {
 }
 
 func TestPreflightRejectsGitRepositoryRoutingOverrides(t *testing.T) {
-	for _, name := range []string{"GIT_COMMON_DIR", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+	for _, name := range []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, filepath.Join(t.TempDir(), "override"))
 			if _, err := PreflightLocalBranchRewrite(t.TempDir()); err == nil || !strings.Contains(err.Error(), name) {

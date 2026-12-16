@@ -647,11 +647,13 @@ and `ai-repo-sanitize preflight --format text|json` exposes the same report as a
 experimental non-wired CLI evidence surface (CLI tests: JSON read-only success;
 unsupported tag/remote ref fail closed with exit 1 and no ref mutation).
 The staging clone avoids checkout and inherited templates, disables hooks on
-staging ref updates, and refuses repository-routing environment overrides.
+staging ref updates, and refuses selected repository-routing environment
+overrides, including `GIT_ALTERNATE_OBJECT_DIRECTORIES` before snapshot capture.
 Disposable tests cover inherited checkout and ref hooks, a checkout filter,
 `GIT_OBJECT_DIRECTORY`, and a symlinked shared object directory; they check
 source refs and object files as well as the hook/filter marker. These fixtures
-do not establish isolation against every possible Git configuration, external
+do not establish isolation against every possible Git configuration or
+configuration-injection environment variable, external
 process, filesystem race, or interruption.
 This does **not** prove
 publish/lease binding, remote behavior, crash/power-loss boundaries, new-ref-creation
