@@ -182,4 +182,13 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("exit mismatch python=%d go=%d", pyExit, goExit)
 		}
 	})
+
+	t.Run("missing-args-exit-code", func(t *testing.T) {
+		dir := t.TempDir()
+		pyExit, _ := runCommitMessages(t, dir, pyEnv, python, script)
+		goExit, _ := runCommitMessages(t, dir, nil, bin)
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d", pyExit, goExit)
+		}
+	})
 }

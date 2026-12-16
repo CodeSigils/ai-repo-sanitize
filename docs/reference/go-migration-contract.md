@@ -133,9 +133,9 @@ tests. The commit-message checker also has an experimental Go port at
 (`go/check_commit_messages_port_test.go`) compares Python and Go on disposable
 fixtures for a passing message file, missing `what`/`why` body labels, a
 commit-range case with an attribution trailer, `--allow-bodyless` message-file
-acceptance, Dependabot-authored bodyless range acceptance, and invalid-argument
-exit-code parity. Argument-error text, unusual Unicode line separators, and
-other edge cases remain unverified. An experimental URL verifier at `go/cmd/verify-urls` has
+acceptance, Dependabot-authored bodyless range acceptance, conflicting-argument
+exit-code parity, and missing-argument exit-code parity. Argument-error text,
+unusual Unicode line separators, and other edge cases remain unverified. An experimental URL verifier at `go/cmd/verify-urls` has
 offline tests for extraction, hidden files, HEAD-to-GET fallback, failures,
 and request retries. A differential fixture checks Unicode whitespace and
 line boundaries, including a fenced example. A Go differential test
