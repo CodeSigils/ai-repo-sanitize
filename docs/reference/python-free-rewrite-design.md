@@ -610,3 +610,15 @@ This removes per-commit reads (one batch process per plan) and removes one
 read-back subprocess per rewritten commit. Remaining cost is dominated by one
 `hash-object -w` per rewritten commit plus fixed repo/ref checks. Next candidate
 is bounded batch object writing with equivalence + failure-injection evidence.
+
+## Source-ref transaction / publish lease plan (not implemented)
+
+This is a design boundary for future implementation, not evidence.
+
+- **Snapshot binding:** capture source ref fingerprint + target branch tips + remote URL/fetch-push/HEAD metadata (as applicable) before planning. The rewrite plan/result is valid only for that named snapshot.
+- **Staging isolation:** plan and write candidate objects only in disposable staging clone/object store; verify staging isolation before writes.
+- **Verification gate:** verify every mapped original against the staged result (message, full header/parent mapping, reachability, no attribution) and re-check source ref fingerprint before any source mutation. Drift = fail closed.
+- **Source mutation (if ever wired):** apply local source ref updates only through compare-and-swap/expected-old-value ref transactions (`update-ref` transaction or equivalent) bound to snapshot old OIDs; no partial success reporting.
+- **Publish (if ever wired):** push only with explicit lease(s) bound to verified expected remote OIDs; treat transport/push ambiguity as uncertain outcome requiring inspection (no automatic retry of side effects).
+- **Recovery:** on any failure before source mutation, no source refs changed. After source mutation/push ambiguity, record snapshot, planned map, staging result, and remote state for manual recovery; do not auto-retry.
+- **Unsupported:** signed/mergetag/unknown headers, replacement refs, alternates/partial clone/worktree, unsupported ref scopes, encoding/extra-header policies not proven.
