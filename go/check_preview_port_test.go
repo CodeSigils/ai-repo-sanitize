@@ -1347,6 +1347,19 @@ func TestCheckPreviewEmptyRepoPortMatchesPython(t *testing.T) {
 				t.Fatalf("unexpected output:\n%s", pyOut)
 			}
 		})
+		t.Run(sub+"-json", func(t *testing.T) {
+			pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", sub, "--path", repo, "--format", "json")
+			goExit, goOut := runCLI(t, repo, nil, bin, sub, "--path", repo, "--format", "json")
+			if pyExit != goExit || pyExit != 1 {
+				t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+			}
+			if pyOut != goOut {
+				t.Fatalf("output mismatch\npython:\n%q\ngo:\n%q", pyOut, goOut)
+			}
+			if !strings.Contains(pyOut, "error: no reachable commits to scan") {
+				t.Fatalf("unexpected output:\n%s", pyOut)
+			}
+		})
 	}
 }
 
