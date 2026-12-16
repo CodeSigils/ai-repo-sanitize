@@ -635,9 +635,12 @@ local-branch scope and results; unchanged known branch refs are included in the 
 transaction (so a moved unchanged ref fails closed atomically); update-ref command
 failures and post-apply verification failures are reported as uncertain outcome (refs
 may have changed; verify before retry); `AnalyzeRewriteScope` derives counts from one
-traversal and refuses detectable ref drift. This does **not** prove publish/lease
-binding, remote behavior, crash/power-loss boundaries, new-ref-creation freezing,
-concurrent writers beyond tested CAS cases, or cutover safety.
+traversal and refuses detectable ref drift. A read-only exported preflight
+(`PlanLocalBranchApplyPreflight`, non-wired) reports planned/changed/unchanged branch
+updates from the same snapshot-bound plan; disposable tests prove it makes no ref
+changes and fails closed on snapshot drift/incomplete scope. This does **not** prove
+publish/lease binding, remote behavior, crash/power-loss boundaries, new-ref-creation
+freezing, concurrent writers beyond tested CAS cases, or cutover safety.
 
 - **Snapshot binding:** capture source ref fingerprint + target branch tips + remote URL/fetch-push/HEAD metadata (as applicable) before planning. The rewrite plan/result is valid only for that named snapshot.
 - **Staging isolation:** plan and write candidate objects only in disposable staging clone/object store; verify staging isolation before writes.
