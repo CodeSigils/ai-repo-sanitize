@@ -607,12 +607,18 @@ in-memory parse; object written via `hash-object -w`), same command/environment:
   for 200 commits (199 rewritten due parent-remap cascade).
 - `TestVerifyStagingRewriteResultSubprocessCountLinear`: **22 git subprocess invocations**
   for 50 commits (batch-read staging + batch-read referenced source originals).
+- `TestPlanLocalBranchApplySubprocessCountLinear`: **23 git subprocess invocations**
+  for 50 commits (read-only plan: snapshot/ref checks + staging-result verification).
+- `TestApplyStagingRewriteToSourceBranchesSubprocessCountLinear`: **27 git subprocess invocations**
+  for 50 commits (plan + batched object transfer + CAS update-ref transaction + post-verify).
 
 This removes per-commit reads (one batch process per plan) and removes one
 read-back subprocess per rewritten commit. Remaining planner cost is dominated by
-one `hash-object -w` per rewritten commit plus fixed repo/ref checks. Next
-candidate is bounded batch object writing with equivalence + failure-injection
-evidence.
+one `hash-object -w` per rewritten commit plus fixed repo/ref checks. Local apply
+transfer now batches rewritten-object writes via one `git hash-object -w -t commit --stdin-paths`
+invocation (disposable-repo equivalence + failure-injection tests only; no cutover).
+Planner-side rewrite-object writes remain sequential because each rewritten SHA depends
+on parent remap; batch write is only evidenced where SHAs are already known (transfer path).
 
 ## Source-ref transaction / publish lease plan (partially prototyped, not wired)
 
