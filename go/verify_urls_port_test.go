@@ -76,6 +76,12 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		case "/error-500":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("boom"))
+		case "/forbidden-403":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("no"))
+		case "/unavailable-503":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("no"))
 		case "/fallback":
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusMethodNotAllowed)
@@ -138,6 +144,44 @@ func TestVerifyURLsPortMatchesPython(t *testing.T) {
 		}
 		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
 			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 500)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-403-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/forbidden-403"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 403)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s output missing %q:\n%s", name, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("http-503-fails", func(t *testing.T) {
+		root := t.TempDir()
+		bad := server.URL + "/unavailable-503"
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("See "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pyOut, goOut, exits := runVerifyURLs(t, root, goDir, pythonScript)
+		if exits != 101 {
+			t.Fatalf("expected both exits 1, got py=%d go=%d\npython:\n%s\ngo:\n%s", exits/100, exits%100, pyOut, goOut)
+		}
+		for name, out := range map[string]string{"python": pyOut, "go": goOut} {
+			for _, want := range []string{"  - unreachable: " + bad + " (HTTP 503)", "  [FAIL] README.md: " + bad, "verify-urls: FAIL (1 of 1 references unreachable)"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("%s output missing %q:\n%s", name, want, out)
 				}
