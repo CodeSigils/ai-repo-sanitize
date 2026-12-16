@@ -215,8 +215,10 @@ headers (including `encoding`); `stripAttribution` trims ASCII whitespace only
 (matching Python `bytes.strip`) so UTF-8 NBSP is preserved (`go/patterns_strip_test.go`);
 `planMessageRewrites` reads raw commit-object bytes via `readCommitObject` instead
 of `git log %B`; `rewriteAllBranchesInStagingClone` re-checks source ref namespace
-after planning and fails closed on drift. These are prototype safety/accuracy
-guards only; no rewrite cutover proof.
+after planning and after staging-ref updates and fails closed on drift (result is
+snapshot-bound only; remaining TOCTOU window is not a namespace freeze).
+`planRewriteMap` rejects same/aliased source-staging object stores before writing.
+These are prototype safety/accuracy guards only; no rewrite cutover proof.
 
 An internal, non-wired Go isolated staging-clone multi-branch rewrite prototype
 (`rewriteAllBranchesInStagingClone` in `go/staging_rewrite.go`, package

@@ -135,6 +135,10 @@ func TestParseCommitObjectFailsClosed(t *testing.T) {
 		{name: "empty committer", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter \n\nmsg\n", want: "empty committer header"},
 		{name: "malformed parent oid", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent nope\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "malformed parent header"},
 		{name: "unsupported encoding header", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\nencoding ISO-8859-1\n\nmsg\n", want: "unsupported header"},
+		{name: "malformed author identity", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor not-an-ident\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "malformed author header"},
+		{name: "duplicate author", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\nauthor B <b@b> 2 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "duplicate author header"},
+		{name: "duplicate committer", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ncommitter B <b@b> 2 +0000\n\nmsg\n", want: "duplicate committer header"},
+		{name: "orphan continuation", raw: "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n orphan\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "orphan continuation header line"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

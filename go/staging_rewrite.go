@@ -166,5 +166,18 @@ func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRe
 		}
 		results = append(results, res)
 	}
+	finalRefs, err := refFingerprint(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	if len(finalRefs) != len(refs) {
+		return nil, fmt.Errorf("source refs changed during staging rewrite (result is snapshot-bound only)")
+	}
+	for name, before := range refs {
+		after, ok := finalRefs[name]
+		if !ok || after != before {
+			return nil, fmt.Errorf("source ref changed during staging rewrite (result is snapshot-bound only): %s", name)
+		}
+	}
 	return results, nil
 }

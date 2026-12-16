@@ -3,6 +3,7 @@ package sanitize
 import (
 	"bytes"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -23,12 +24,52 @@ type RewriteMapEntry struct {
 // attribution from messages when needed, and writes only candidate commit
 // objects to stagingDir. It performs no source ref updates and does not invoke
 // git-filter-repo.
+func gitCommonDir(dir string) (string, error) {
+	out, err := git(dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("cannot determine git common dir for %s: %w", dir, err)
+	}
+	p := strings.TrimSpace(string(out))
+	if p == "" {
+		return "", fmt.Errorf("git common dir is empty for %s", dir)
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	p = filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = filepath.Clean(resolved)
+	} else {
+		return "", fmt.Errorf("cannot resolve git common dir %s: %w", p, err)
+	}
+	return p, nil
+}
+
+func sameGitObjectStore(sourceDir, stagingDir string) (bool, error) {
+	src, err := gitCommonDir(sourceDir)
+	if err != nil {
+		return false, err
+	}
+	dst, err := gitCommonDir(stagingDir)
+	if err != nil {
+		return false, err
+	}
+	return src == dst, nil
+}
+
 func planRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string]string, error) {
 	if err := requireRepo(sourceDir); err != nil {
 		return nil, nil, err
 	}
 	if err := requireRepo(stagingDir); err != nil {
 		return nil, nil, err
+	}
+	same, err := sameGitObjectStore(sourceDir, stagingDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot verify staging isolation: %w", err)
+	}
+	if same {
+		return nil, nil, fmt.Errorf("staging dir must not share object store with source: %s", sourceDir)
 	}
 	ids, err := checkedCommitIDsTopoReverse(sourceDir)
 	if err != nil {

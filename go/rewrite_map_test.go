@@ -3,6 +3,7 @@ package sanitize
 import (
 	"bytes"
 	"encoding/hex"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -224,6 +225,34 @@ func TestPlanRewriteMapRemapsMergeParentsAndPreservesMetadata(t *testing.T) {
 	}
 	if err := exec.Command("git", "-C", src, "cat-file", "-e", mergeEntry.NewSHA+"^{commit}").Run(); err == nil {
 		t.Fatalf("source unexpectedly contains rewritten merge object")
+	}
+}
+
+func TestPlanRewriteMapRejectsSameSourceAndStaging(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	_, _, err := planRewriteMap(src, src)
+	if err == nil || !strings.Contains(err.Error(), "must not share object store") {
+		t.Fatalf("expected shared-object-store rejection, got: %v", err)
+	}
+}
+
+func TestPlanRewriteMapRejectsSymlinkAliasedStaging(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(src, alias); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := planRewriteMap(src, alias)
+	if err == nil || !strings.Contains(err.Error(), "must not share object store") {
+		t.Fatalf("expected shared-object-store rejection, got: %v", err)
 	}
 }
 

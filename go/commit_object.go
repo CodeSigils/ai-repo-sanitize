@@ -36,6 +36,46 @@ func hasNonEmptyHeaderValue(line []byte, key string) bool {
 	return len(line) > len(prefix)
 }
 
+func looksLikeIdent(v []byte) bool {
+	// Minimal fail-closed ident shape: "Name <email> <unix-seconds> <tz>"
+	lt := bytes.IndexByte(v, '<')
+	gt := bytes.IndexByte(v, '>')
+	if lt < 1 || gt < lt+2 || gt+2 > len(v) {
+		return false
+	}
+	if v[lt-1] != ' ' {
+		return false
+	}
+	rest := v[gt+1:]
+	if len(rest) < 3 || rest[0] != ' ' {
+		return false
+	}
+	rest = rest[1:]
+	sp := bytes.IndexByte(rest, ' ')
+	if sp <= 0 || sp+1 >= len(rest) {
+		return false
+	}
+	ts := rest[:sp]
+	tz := rest[sp+1:]
+	for _, c := range ts {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	if len(tz) != 5 {
+		return false
+	}
+	if tz[0] != '+' && tz[0] != '-' {
+		return false
+	}
+	for _, c := range tz[1:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // parseCommitObject splits a raw commit object into header and message bytes.
 // It preserves bytes exactly; callers may reconstruct the object as
 // Headers + "\n" + Message. It fails closed on malformed objects.
@@ -58,9 +98,8 @@ func parseCommitObject(raw []byte) (CommitObject, error) {
 			return CommitObject{}, fmt.Errorf("commit object contains empty header line")
 		}
 		if line[0] == ' ' {
-			// continuation line; valid only as part of a multiline header like gpgsig,
-			// but we fail closed on gpgsig/mergetag above in real objects; keep strict.
-			continue
+			// No supported header in this prototype allows continuation lines.
+			return CommitObject{}, fmt.Errorf("commit object contains orphan continuation header line")
 		}
 		if bytes.HasPrefix(line, []byte("tree ")) {
 			value := line[len("tree "):]
@@ -84,12 +123,24 @@ func parseCommitObject(raw []byte) (CommitObject, error) {
 			if !hasNonEmptyHeaderValue(line, "author") {
 				return CommitObject{}, fmt.Errorf("commit object has empty author header")
 			}
+			if !looksLikeIdent(line[len("author "):]) {
+				return CommitObject{}, fmt.Errorf("commit object has malformed author header")
+			}
+			if hasAuthor {
+				return CommitObject{}, fmt.Errorf("commit object has duplicate author header")
+			}
 			hasAuthor = true
 			continue
 		}
 		if bytes.HasPrefix(line, []byte("committer ")) {
 			if !hasNonEmptyHeaderValue(line, "committer") {
 				return CommitObject{}, fmt.Errorf("commit object has empty committer header")
+			}
+			if !looksLikeIdent(line[len("committer "):]) {
+				return CommitObject{}, fmt.Errorf("commit object has malformed committer header")
+			}
+			if hasCommitter {
+				return CommitObject{}, fmt.Errorf("commit object has duplicate committer header")
 			}
 			hasCommitter = true
 			continue
