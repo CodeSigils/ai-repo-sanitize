@@ -375,4 +375,32 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("message-file-unicode-line-separators-parity", func(t *testing.T) {
+		for name, sep := range map[string]string{
+			"line-separator-u2028":      "\u2028",
+			"paragraph-separator-u2029": "\u2029",
+			"nel-u0085":                 "\u0085",
+			"carriage-return":           "\r",
+		} {
+			sep := sep
+			name := name
+			t.Run(name, func(t *testing.T) {
+				dir := t.TempDir()
+				msg := filepath.Join(dir, name+".txt")
+				message := "fix: thing\n\nwhat: done" + sep + "why: needed\n"
+				if err := os.WriteFile(msg, []byte(message), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				pyExit, pyOut := runCommitMessages(t, dir, pyEnv, python, script, "--message-file", msg)
+				goExit, goOut := runCommitMessages(t, dir, nil, bin, "--message-file", msg)
+				if pyExit != goExit {
+					t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+				}
+				if pyOut != goOut {
+					t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+				}
+			})
+		}
+	})
 }

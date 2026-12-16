@@ -13,12 +13,61 @@ import (
 
 type entry struct{ revision, author, message string }
 
+func splitLines(s string) []string {
+	var lines []string
+	start := 0
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '\n':
+			lines = append(lines, s[start:i])
+			i++
+			start = i
+		case '\r':
+			lines = append(lines, s[start:i])
+			i++
+			if i < len(s) && s[i] == '\n' {
+				i++
+			}
+			start = i
+		case '\v', '\f', 0x1c, 0x1d, 0x1e:
+			lines = append(lines, s[start:i])
+			i++
+			start = i
+		case 0xc2:
+			if i+1 < len(s) && s[i+1] == 0x85 {
+				lines = append(lines, s[start:i])
+				i += 2
+				start = i
+				continue
+			}
+			i++
+		case 0xe2:
+			if i+2 < len(s) && s[i+1] == 0x80 && (s[i+2] == 0xa8 || s[i+2] == 0xa9) {
+				lines = append(lines, s[start:i])
+				i += 3
+				start = i
+				continue
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	if start < len(s) {
+		lines = append(lines, s[start:])
+	}
+	return lines
+}
+
 func findings(message string, allowBodyless bool) []string {
 	var problems []string
 	if sanitize.HasAttribution([]byte(message)) {
 		problems = append(problems, "contains an AI-attribution trailer")
 	}
-	lines := strings.Split(strings.ReplaceAll(message, "\r\n", "\n"), "\n")
+	lines := splitLines(message)
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
 	subject, _, _ := strings.Cut(lines[0], ":")
 	subject = strings.TrimSuffix(subject, "!")
 	kind, _, _ := strings.Cut(subject, "(")
