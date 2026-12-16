@@ -329,4 +329,33 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("range-multi-commit-pass", func(t *testing.T) {
+		root := initCommitRepo(t)
+		for i, msg := range []string{"fix: one", "fix: two"} {
+			name := filepath.Join(root, "f.txt")
+			if err := os.WriteFile(name, []byte(msg+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{
+				{"git", "-C", root, "add", "."},
+				{"git", "-C", root, "commit", "-m", msg, "-m", "what: " + msg, "-m", "why: needed"},
+			} {
+				cmd := exec.Command(args[0], args[1:]...)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v: %v\n%s", args, err, out)
+				}
+			}
+			_ = i
+		}
+		pyExit, pyOut := runCommitMessages(t, root, pyEnv, python, script, "--base", "HEAD~2", "--head", "HEAD")
+		goExit, goOut := runCommitMessages(t, root, nil, bin, "--base", "HEAD~2", "--head", "HEAD")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 2 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
 }

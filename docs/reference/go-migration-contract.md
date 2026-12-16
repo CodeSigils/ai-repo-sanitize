@@ -134,7 +134,8 @@ tests. The commit-message checker also has an experimental Go port at
 fixtures for a passing message file, missing `what`/`why` body labels, a
 commit-range case with an attribution trailer, `--allow-bodyless` message-file
 acceptance, Dependabot-authored bodyless range acceptance, an empty
-`base==head` range pass (0 commits checked), conflicting-argument
+`base==head` range pass (0 commits checked), a multi-commit passing range
+(`checked 2 commit(s)`), conflicting-argument
 exit-code parity, missing-argument exit-code parity, base-without-head
 exit-code parity, head-without-base exit-code parity, missing message-file
 read-error parity (exit 2 with matching "could not read messages"/"no such file or directory" signals), bad-revision range read-error parity (exit 2 with matching "could not read messages"/"unknown revision" signals), message-file-directory read-error parity (exit 2 with matching "could not read messages"/"is a directory" signals), and range-outside-git-repo read-error parity (exit 2 with identical "could not read messages"/"not a git repository" output), CRLF/no-final-newline message-file pass parity, and UTF-8-BOM message-file pass parity (`go/check_commit_messages_port_test.go`).
