@@ -12,6 +12,25 @@ import (
 	"testing"
 )
 
+func pythonStripAttributionOracle(t *testing.T, message []byte) []byte {
+	t.Helper()
+	srcPath := mustAbs(t, filepath.Join("..", "src"))
+	python := "python3"
+	venvBin, err := filepath.Abs(filepath.Join("..", ".venv", "bin"))
+	if err == nil {
+		if _, statErr := os.Stat(filepath.Join(venvBin, "python")); statErr == nil {
+			python = filepath.Join(venvBin, "python")
+		}
+	}
+	cmd := exec.Command(python, "-c", "import sys; sys.path.insert(0,'../src'); from ai_repo_sanitize.patterns import strip_attribution; sys.stdout.buffer.write(strip_attribution(bytes.fromhex(sys.argv[1])))", hex.EncodeToString(message))
+	cmd.Env = append(os.Environ(), "PYTHONPATH="+srcPath)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Skipf("python oracle prerequisite unavailable (%s): %v", python, err)
+	}
+	return out
+}
+
 func TestRewriteBranchInStagingCloneRewritesHistoryIsolated(t *testing.T) {
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")
@@ -109,11 +128,7 @@ func TestRewriteBranchInStagingCloneRewritesHistoryIsolated(t *testing.T) {
 			t.Fatalf("read source commit %s: %v", origSHA, err)
 		}
 		// Message matches Python oracle.
-		py := exec.Command("python3", "-c", "import sys; sys.path.insert(0,'../src'); from ai_repo_sanitize.patterns import strip_attribution; sys.stdout.buffer.write(strip_attribution(bytes.fromhex(sys.argv[1])))", hex.EncodeToString(srcObj.Message))
-		wantMsg, err := py.Output()
-		if err != nil {
-			t.Fatalf("python oracle: %v", err)
-		}
+		wantMsg := pythonStripAttributionOracle(t, srcObj.Message)
 		if !bytes.Equal(obj.Message, wantMsg) {
 			t.Fatalf("message mismatch for %s (orig %s)\n got: %q\nwant: %q", sha, origSHA, obj.Message, wantMsg)
 		}
@@ -363,13 +378,31 @@ func TestRewriteBranchInStagingCloneMatchesPythonRewrite(t *testing.T) {
 
 	pyClone := filepath.Join(t.TempDir(), "py-clone")
 	runGit(t, filepath.Dir(pyClone), "clone", "--quiet", "--no-hardlinks", "--", src, pyClone)
+	python := "python3"
+	extraPath := os.Getenv("PATH")
 	venvBin, err := filepath.Abs(filepath.Join("..", ".venv", "bin"))
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		if _, statErr := os.Stat(filepath.Join(venvBin, "python")); statErr == nil {
+			python = filepath.Join(venvBin, "python")
+			extraPath = venvBin + string(os.PathListSeparator) + extraPath
+		}
 	}
-	python := filepath.Join(venvBin, "python")
+	srcPath := mustAbs(t, filepath.Join("..", "src"))
+	probe := exec.Command(python, "-c", "import ai_repo_sanitize.patterns, ai_repo_sanitize.rewrite")
+	probe.Env = append(os.Environ(), "PYTHONPATH="+srcPath)
+	if out, err := probe.CombinedOutput(); err != nil {
+		t.Skipf("python oracle prerequisite unavailable (%s): %v\n%s", python, err, out)
+	}
+	if _, err := exec.LookPath("git-filter-repo"); err != nil {
+		filterRepo := filepath.Join(venvBin, "git-filter-repo")
+		if _, statErr := os.Stat(filterRepo); statErr == nil {
+			extraPath = venvBin + string(os.PathListSeparator) + os.Getenv("PATH")
+		} else {
+			t.Skipf("git-filter-repo not found on PATH: %v", err)
+		}
+	}
 	py := exec.Command(python, "-c", "from pathlib import Path; from ai_repo_sanitize.rewrite import rewrite_messages; rewrite_messages(Path(r'"+pyClone+"'))")
-	py.Env = append(os.Environ(), "PATH="+venvBin+string(os.PathListSeparator)+os.Getenv("PATH"), "PYTHONPATH="+mustAbs(t, filepath.Join("..", "src")))
+	py.Env = append(os.Environ(), "PATH="+extraPath, "PYTHONPATH="+srcPath)
 	out, err := py.CombinedOutput()
 	if err != nil {
 		t.Fatalf("python rewrite failed: %v\n%s", err, out)

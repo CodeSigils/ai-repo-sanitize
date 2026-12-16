@@ -128,6 +128,8 @@ func TestParseCommitObjectFailsClosed(t *testing.T) {
 		{name: "missing tree", raw: "parent abc\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "missing tree header"},
 		{name: "missing author", raw: "tree abc\ncommitter A <a@b> 1 +0000\n\nmsg\n", want: "missing author/committer header"},
 		{name: "missing committer", raw: "tree abc\nauthor A <a@b> 1 +0000\n\nmsg\n", want: "missing author/committer header"},
+		{name: "signed gpgsig", raw: "tree abc\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n fake\n -----END PGP SIGNATURE-----\n\nmsg\n", want: "unsupported signature header"},
+		{name: "signed gpgsig-sha256", raw: "tree abc\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\ngpgsig-sha256 -----BEGIN PGP SIGNATURE-----\n fake\n -----END PGP SIGNATURE-----\n\nmsg\n", want: "unsupported signature header"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

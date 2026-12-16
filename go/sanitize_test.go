@@ -112,6 +112,44 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
+	if len(args) > 0 && (args[0] == "init" || args[0] == "clone") {
+		// Keep tests deterministic in environments with global commit signing.
+		target := dir
+		if args[0] == "clone" {
+			target = args[len(args)-1]
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(dir, target)
+			}
+		} else {
+			// git init may take a target directory as last non-flag arg.
+			for i := len(args) - 1; i >= 1; i-- {
+				a := args[i]
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				// skip values for flags that take a value
+				if i > 0 && (args[i-1] == "-b" || args[i-1] == "--initial-branch" || args[i-1] == "--template" || args[i-1] == "--separate-git-dir" || args[i-1] == "--object-format" || args[i-1] == "--ref-format") {
+					continue
+				}
+				cand := a
+				if !filepath.IsAbs(cand) {
+					cand = filepath.Join(dir, cand)
+				}
+				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+					target = cand
+				}
+				break
+			}
+		}
+		cfg := exec.Command("git", "-C", target, "config", "commit.gpgsign", "false")
+		if out, err := cfg.CombinedOutput(); err != nil {
+			t.Fatalf("git config commit.gpgsign false: %v: %s", err, out)
+		}
+		cfg2 := exec.Command("git", "-C", target, "config", "tag.gpgsign", "false")
+		if out, err := cfg2.CombinedOutput(); err != nil {
+			t.Fatalf("git config tag.gpgsign false: %v: %s", err, out)
+		}
+	}
 	return strings.TrimSpace(string(out))
 }
 

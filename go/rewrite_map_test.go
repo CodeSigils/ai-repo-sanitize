@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -223,6 +224,123 @@ func TestPlanRewriteMapRemapsMergeParentsAndPreservesMetadata(t *testing.T) {
 	}
 	if err := exec.Command("git", "-C", src, "cat-file", "-e", mergeEntry.NewSHA+"^{commit}").Run(); err == nil {
 		t.Fatalf("source unexpectedly contains rewritten merge object")
+	}
+}
+
+func TestPlanRewriteMapFailsClosedOnSignedCommit(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	tree := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD^{tree}"))
+	parent := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	raw := "tree " + tree + "\n" +
+		"parent " + parent + "\n" +
+		"author Test <t@example.com> 1 +0000\n" +
+		"committer Test <t@example.com> 1 +0000\n" +
+		"gpgsig -----BEGIN PGP SIGNATURE-----\n" +
+		" fake-signature\n" +
+		" -----END PGP SIGNATURE-----\n" +
+		"\n" +
+		"subject\n\nCo-authored-by: Claude <noreply@anthropic.com>\n"
+	cmd := exec.Command("git", "-C", src, "hash-object", "-w", "-t", "commit", "--stdin")
+	cmd.Stdin = strings.NewReader(raw)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.TrimSpace(string(out))
+	runGit(t, src, "update-ref", "refs/heads/master", sha)
+
+	staging := t.TempDir()
+	runGit(t, staging, "init", "-q", "--initial-branch", "master")
+	_, _, err = planRewriteMap(src, staging)
+	if err == nil || !strings.Contains(err.Error(), "unsupported signature header") {
+		t.Fatalf("expected signature refusal, got: %v", err)
+	}
+}
+
+func TestPlanRewriteMapAllowsManyToOneWhenRewrittenObjectsIdentical(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	root := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	tree := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD^{tree}"))
+
+	make := func(msg string) string {
+		raw := "tree " + tree + "\n" +
+			"parent " + root + "\n" +
+			"author Test <t@example.com> 1 +0000\n" +
+			"committer Test <t@example.com> 1 +0000\n" +
+			"\n" + msg
+		cmd := exec.Command("git", "-C", src, "hash-object", "-w", "-t", "commit", "--stdin")
+		cmd.Stdin = strings.NewReader(raw)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	side1 := make("same\n\nCo-authored-by: Claude <noreply@anthropic.com>\n")
+	side2 := make("same\n\nCo-authored-by: Codex <codex@users.noreply.github.com>\n")
+	if side1 == side2 {
+		t.Fatal("fixture must produce distinct original commits")
+	}
+	runGit(t, src, "update-ref", "refs/heads/side1", side1)
+	runGit(t, src, "update-ref", "refs/heads/side2", side2)
+
+	mergeMsg := "merge clean\n"
+	rawMerge := "tree " + tree + "\n" +
+		"parent " + root + "\n" +
+		"parent " + side1 + "\n" +
+		"parent " + side2 + "\n" +
+		"author Test <t@example.com> 1 +0000\n" +
+		"committer Test <t@example.com> 1 +0000\n" +
+		"\n" + mergeMsg
+	cmd := exec.Command("git", "-C", src, "hash-object", "-w", "-t", "commit", "--stdin")
+	cmd.Stdin = strings.NewReader(rawMerge)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge := strings.TrimSpace(string(out))
+	runGit(t, src, "update-ref", "refs/heads/master", merge)
+
+	staging := t.TempDir()
+	runGit(t, staging, "init", "-q", "--initial-branch", "master")
+	entries, oldToNew, err := planRewriteMap(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldToNew[side1] == side1 || oldToNew[side2] == side2 {
+		t.Fatalf("expected side commits rewritten: %#v", oldToNew)
+	}
+	if oldToNew[side1] != oldToNew[side2] {
+		t.Fatalf("expected many-to-one rewrite to identical object: side1=%s side2=%s", oldToNew[side1], oldToNew[side2])
+	}
+	res := StagingRewriteResult{Branch: "master", OldTip: merge, NewTip: oldToNew[merge], Entries: entries}
+	clone := filepath.Join(t.TempDir(), "clone")
+	runGit(t, filepath.Dir(clone), "clone", "--quiet", "--no-hardlinks", "--", src, clone)
+	for _, b := range []string{"side1", "side2"} {
+		runGit(t, clone, "update-ref", "refs/heads/"+b, strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/"+b)))
+	}
+	for _, e := range entries {
+		if e.Changed {
+			obj, err := readCommitObject(staging, e.NewSHA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeCommitObjectToStaging(clone, obj.Raw)
+		}
+	}
+	runGit(t, clone, "update-ref", "refs/heads/master", res.NewTip)
+	runGit(t, clone, "update-ref", "refs/heads/side1", oldToNew[side1])
+	runGit(t, clone, "update-ref", "refs/heads/side2", oldToNew[side2])
+	if err := verifyStagingRewriteResult(src, clone, res); err != nil {
+		t.Fatalf("verify should accept many-to-one map: %v", err)
 	}
 }
 

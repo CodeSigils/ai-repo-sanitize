@@ -42,9 +42,15 @@ func parseCommitObject(raw []byte) (CommitObject, error) {
 		if bytes.HasPrefix(line, []byte("committer ")) {
 			hasCommitter = true
 		}
-		// continuation lines for multiline headers (e.g. gpgsig) start with space
+		// continuation lines for multiline headers start with space
 		if len(line) == 0 {
 			return CommitObject{}, fmt.Errorf("commit object contains empty header line")
+		}
+		if bytes.HasPrefix(line, []byte("gpgsig ")) || bytes.Equal(line, []byte("gpgsig")) || bytes.HasPrefix(line, []byte("gpgsig-")) {
+			return CommitObject{}, fmt.Errorf("commit object contains unsupported signature header")
+		}
+		if bytes.HasPrefix(line, []byte("mergetag ")) {
+			return CommitObject{}, fmt.Errorf("commit object contains unsupported mergetag header")
 		}
 	}
 	if !hasAuthor || !hasCommitter {

@@ -34,10 +34,10 @@ func verifyStagingRewriteResult(sourceDir, stagingDir string, result StagingRewr
 		}
 		oldToNew[e.OldSHA] = e.NewSHA
 		if e.Changed {
-			if prev, ok := newToOld[e.NewSHA]; ok && prev != e.OldSHA {
-				return fmt.Errorf("conflicting reverse rewrite map entry for %s", e.NewSHA)
+			// Many-to-one is valid when distinct originals rewrite to identical content.
+			if _, ok := newToOld[e.NewSHA]; !ok {
+				newToOld[e.NewSHA] = e.OldSHA
 			}
-			newToOld[e.NewSHA] = e.OldSHA
 		} else if e.OldSHA != e.NewSHA {
 			return fmt.Errorf("unchanged entry maps %s to %s", e.OldSHA, e.NewSHA)
 		}
