@@ -692,7 +692,10 @@ func createScratchContext(ctx context.Context, work, scratch, expected string) e
 func deleteScratch(work, scratch, expected string) error {
 	ref := "refs/heads/" + scratch
 	_, err := git(work, "push", "--force-with-lease="+ref+":"+expected, "origin", ":"+ref)
-	return err
+	if err != nil {
+		return fmt.Errorf("scratch deletion failed; outcome may be unknown; inspect %s: %w", ref, err)
+	}
+	return nil
 }
 
 func runNudge(ctx context.Context, branch, scratch string, push func() error, patch func(string) error, remove func() error, delay time.Duration) error {

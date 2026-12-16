@@ -287,6 +287,11 @@ contract changes.
     it now reports the affected ref and an unknown deletion outcome for
     operator inspection. Evidence:
     `tests/test_platform.py::PublishTests::test_nudge_does_not_delete_concurrently_advanced_scratch`.
+    Go now reports the ref and unknown outcome as well. Go fixtures cover both
+    a rejected lease preserving an advanced scratch ref and a deletion accepted
+    by the local remote followed by a failed client result:
+    `go/scratch_test.go::TestScratchDeletionRejectsConcurrentAdvance` and
+    `go/scratch_test.go::TestScratchDeletionAcceptedThenErrorReportsUnknownOutcome`.
     This does not prove real-host or interrupted-deletion behavior.
 
   - **Cache-nudge restore failure after wait (2026-12-16, disposable local

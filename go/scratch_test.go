@@ -161,10 +161,41 @@ func TestScratchDeletionRejectsConcurrentAdvance(t *testing.T) {
 	runGit(t, work, "commit", "--allow-empty", "-qm", "concurrent")
 	newTip := runGit(t, work, "rev-parse", "refs/heads/master")
 	runGit(t, work, "push", "-q", "origin", "HEAD:"+ref)
-	if err := deleteScratch(work, scratch, tip); err == nil {
-		t.Fatal("deleted a concurrently advanced scratch branch")
+	if err := deleteScratch(work, scratch, tip); err == nil || !strings.Contains(err.Error(), "outcome may be unknown") || !strings.Contains(err.Error(), ref) {
+		t.Fatalf("expected ambiguous deletion error naming %s: %v", ref, err)
 	}
 	if got := runGit(t, root, "--git-dir", remote, "rev-parse", ref); got != newTip {
 		t.Fatal("concurrent scratch change was lost")
+	}
+}
+
+func TestScratchDeletionAcceptedThenErrorReportsUnknownOutcome(t *testing.T) {
+	root, work, remote := leaseFixture(t)
+	tip := runGit(t, work, "rev-parse", "refs/heads/master")
+	const scratch = "refresh/sidebar-flush"
+	ref := "refs/heads/" + scratch
+	if err := createScratch(work, scratch, tip); err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n\"$TEST_REAL_GIT\" \"$@\" || exit $?\nif [ \"$3\" = push ]; then exit 17; fi\n"
+	if err := os.WriteFile(filepath.Join(fake, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_REAL_GIT", realGit)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err = deleteScratch(work, scratch, tip)
+	if err == nil || !strings.Contains(err.Error(), "outcome may be unknown") || !strings.Contains(err.Error(), ref) {
+		t.Fatalf("expected ambiguous deletion error naming %s: %v", ref, err)
+	}
+	if out, err := exec.Command(realGit, "--git-dir", remote, "rev-parse", "--verify", ref).CombinedOutput(); err == nil {
+		t.Fatalf("scratch ref still exists: %s", out)
 	}
 }
