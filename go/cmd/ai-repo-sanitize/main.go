@@ -45,12 +45,12 @@ func runWithOutput(args []string, writer io.Writer) (result int) {
 		return 0
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(out, "usage: ai-repo-sanitize [--version] [--help] {check|preview|scope|rewrite} [options]")
-		fmt.Fprintln(out, "commands: check, preview, scope, rewrite")
+		fmt.Fprintln(out, "usage: ai-repo-sanitize [--version] [--help] {check|preview|scope|preflight|rewrite} [options]")
+		fmt.Fprintln(out, "commands: check, preview, scope, preflight, rewrite")
 		return 0
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: ai-repo-sanitize {check|preview|scope|rewrite} [options]")
+		fmt.Fprintln(os.Stderr, "usage: ai-repo-sanitize {check|preview|scope|preflight|rewrite} [options]")
 		return 2
 	}
 	mode := args[0]
@@ -61,7 +61,7 @@ func runWithOutput(args []string, writer io.Writer) (result int) {
 	branch, remote, backup := "master", "", ""
 	push, nudge := false, false
 	switch mode {
-	case "check", "preview", "scope":
+	case "check", "preview", "scope", "preflight":
 		flags.StringVar(&format, "format", "text", "text or json")
 	case "rewrite":
 		flags.StringVar(&branch, "branch", "master", "branch to rewrite")
@@ -155,6 +155,44 @@ func runWithOutput(args []string, writer io.Writer) (result int) {
 		} else {
 			fmt.Fprintf(out, "%d commit(s) would change across all refs:\n", len(commits))
 			printCommits(out, commits)
+		}
+		return 0
+	case "preflight":
+		r, err := sanitize.PreflightLocalBranchRewrite(*path)
+		if err != nil {
+			return failed(err)
+		}
+		if format == "json" {
+			if err := json.NewEncoder(out).Encode(map[string]any{
+				"command":            "preflight",
+				"schema_version":     1,
+				"scope":              "local_branch_refs",
+				"planned_branches":   r.PlannedBranches,
+				"changed_branches":   r.ChangedBranches,
+				"unchanged_branches": r.UnchangedBranches,
+				"total_updates":      r.TotalUpdates,
+				"ref_scope": map[string]any{
+					"branches":        r.Scope.Branches,
+					"tags":            r.Scope.Tags,
+					"remotes":         r.Scope.Remotes,
+					"notes":           r.Scope.Notes,
+					"replace":         r.Scope.Replace,
+					"symbolic":        r.Scope.Symbolic,
+					"other":           r.Scope.Other,
+					"has_unsupported": r.Scope.HasUnsupported,
+				},
+			}); err != nil {
+				if out.err == nil {
+					out.err = err
+				}
+				return 1
+			}
+		} else {
+			fmt.Fprintf(out, "planned branches: %d\n", len(r.PlannedBranches))
+			fmt.Fprintf(out, "changed branches: %d\n", len(r.ChangedBranches))
+			fmt.Fprintf(out, "unchanged branches: %d\n", len(r.UnchangedBranches))
+			fmt.Fprintf(out, "total updates: %d\n", r.TotalUpdates)
+			fmt.Fprintf(out, "ref scope: branches=%d tags=%d remotes=%d notes=%d replace=%d symbolic=%d other=%d unsupported=%v\n", len(r.Scope.Branches), len(r.Scope.Tags), len(r.Scope.Remotes), len(r.Scope.Notes), len(r.Scope.Replace), len(r.Scope.Symbolic), len(r.Scope.Other), r.Scope.HasUnsupported)
 		}
 		return 0
 	default:

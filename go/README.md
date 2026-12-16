@@ -3,7 +3,7 @@
 This directory contains a parallel implementation for evaluating a potential
 Go migration. The existing Python package and release workflow remain the
 supported implementation while parity and distribution are assessed. The Go
-binary supports `check`, `preview`, and `rewrite`; rewriting still invokes
+binary supports `check`, `preview`, `scope` (read-only ref/candidate report), `preflight` (read-only local-branch rewrite preflight report; experimental/non-wired), and `rewrite`; rewriting still invokes
 `git-filter-repo`, whose message callback requires Python.
 
 Contributors should follow the [Go quality standard](../docs/reference/go-quality-standard.md)

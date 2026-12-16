@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -107,4 +108,78 @@ func TestCLIReadOnlyContract(t *testing.T) {
 	} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 {
 		t.Fatalf("usage exit: %v", err)
 	}
+}
+
+func TestPreflightCommandReadOnlyJSON(t *testing.T) {
+	work := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q", "--initial-branch=main", work)
+	git("-C", work, "config", "user.name", "Fixture")
+	git("-C", work, "config", "user.email", "fixture@example.invalid")
+	git("-C", work, "config", "commit.gpgsign", "false")
+	git("-C", work, "commit", "--allow-empty", "-qm", "flagged", "-m", "Co-authored-by: Claude")
+	git("-C", work, "switch", "-qc", "side")
+	git("-C", work, "commit", "--allow-empty", "-qm", "clean")
+	git("-C", work, "switch", "-q", "main")
+	before, err := refSnapshot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out strings.Builder
+	if code := runWithOutput([]string{"preflight", "--path", work, "--format", "json"}, &out); code != 0 {
+		t.Fatalf("exit=%d out=%s", code, out.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(out.String()), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["command"] != "preflight" || payload["schema_version"] != float64(1) || payload["scope"] != "local_branch_refs" {
+		t.Fatalf("payload=%v", payload)
+	}
+	if payload["total_updates"] != float64(2) {
+		t.Fatalf("total_updates=%v", payload["total_updates"])
+	}
+	changed, _ := payload["changed_branches"].([]any)
+	// main has attribution; side is clean but its parent is rewritten (parent remap cascade), so both change.
+	if len(changed) != 2 || changed[0] != "main" || changed[1] != "side" {
+		t.Fatalf("changed=%v", payload["changed_branches"])
+	}
+	unchanged, _ := payload["unchanged_branches"].([]any)
+	if len(unchanged) != 0 {
+		t.Fatalf("unchanged=%v", payload["unchanged_branches"])
+	}
+	after, err := refSnapshot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("refs changed: before=%v after=%v", before, after)
+	}
+}
+
+func refSnapshot(dir string) (map[string]string, error) {
+	out, err := exec.Command("git", "-C", dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads").Output()
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, " ", 2)
+		if len(parts) != 2 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		m[parts[0]] = parts[1]
+	}
+	return m, nil
 }
