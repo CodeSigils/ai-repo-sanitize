@@ -135,7 +135,8 @@ fixtures for a passing message file, missing `what`/`why` body labels, a
 commit-range case with an attribution trailer, `--allow-bodyless` message-file
 acceptance, Dependabot-authored bodyless range acceptance, conflicting-argument
 exit-code parity, missing-argument exit-code parity, base-without-head
-exit-code parity, and missing message-file read-error parity (exit 2 with
+exit-code parity, head-without-base exit-code parity, and missing message-file
+read-error parity (exit 2 with
 matching "could not read messages"/"no such file or directory" signals).
 Argument-error text, unusual Unicode line separators, and other edge cases
 remain unverified. An experimental URL verifier at `go/cmd/verify-urls` has

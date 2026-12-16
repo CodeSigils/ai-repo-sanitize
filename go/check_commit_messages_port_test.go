@@ -201,6 +201,15 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 		}
 	})
 
+	t.Run("head-without-base-exit-code", func(t *testing.T) {
+		root := initCommitRepo(t)
+		pyExit, _ := runCommitMessages(t, root, pyEnv, python, script, "--head", "HEAD")
+		goExit, _ := runCommitMessages(t, root, nil, bin, "--head", "HEAD")
+		if pyExit != goExit || pyExit != 2 {
+			t.Fatalf("exit mismatch python=%d go=%d", pyExit, goExit)
+		}
+	})
+
 	t.Run("missing-message-file-read-error", func(t *testing.T) {
 		dir := t.TempDir()
 		missing := filepath.Join(dir, "nope.txt")
