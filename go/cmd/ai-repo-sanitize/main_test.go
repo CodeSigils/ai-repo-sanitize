@@ -165,6 +165,54 @@ func TestPreflightCommandReadOnlyJSON(t *testing.T) {
 	}
 }
 
+func TestPreflightCommandReadOnlyText(t *testing.T) {
+	work := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q", "--initial-branch=main", work)
+	git("-C", work, "config", "user.name", "Fixture")
+	git("-C", work, "config", "user.email", "fixture@example.invalid")
+	git("-C", work, "config", "commit.gpgsign", "false")
+	git("-C", work, "commit", "--allow-empty", "-qm", "flagged", "-m", "Co-authored-by: Claude")
+	git("-C", work, "switch", "-qc", "side")
+	git("-C", work, "commit", "--allow-empty", "-qm", "clean")
+	git("-C", work, "switch", "-q", "main")
+	before, err := refSnapshot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out strings.Builder
+	if code := runWithOutput([]string{"preflight", "--path", work, "--format", "text"}, &out); code != 0 {
+		t.Fatalf("exit=%d out=%s", code, out.String())
+	}
+	text := out.String()
+	for _, want := range []string{
+		"planned branches: 2",
+		"changed branches: 2",
+		"unchanged branches: 0",
+		"total updates: 2",
+		"ref scope: branches=2 tags=0 remotes=0 notes=0 replace=0 symbolic=0 other=0 unsupported=false",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in output:\n%s", want, text)
+		}
+	}
+	after, err := refSnapshot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("refs changed: before=%v after=%v", before, after)
+	}
+}
+
 func refSnapshot(dir string) (map[string]string, error) {
 	out, err := exec.Command("git", "-C", dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads").Output()
 	if err != nil {
