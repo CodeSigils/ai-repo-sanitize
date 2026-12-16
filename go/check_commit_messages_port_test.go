@@ -316,4 +316,17 @@ func TestCheckCommitMessagesPortMatchesPython(t *testing.T) {
 			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
 		}
 	})
+
+	t.Run("range-empty-base-equals-head-pass", func(t *testing.T) {
+		root := initCommitRepo(t)
+		pyExit, pyOut := runCommitMessages(t, root, pyEnv, python, script, "--base", "HEAD", "--head", "HEAD")
+		goExit, goOut := runCommitMessages(t, root, nil, bin, "--base", "HEAD", "--head", "HEAD")
+		if pyExit != goExit || pyExit != 0 {
+			t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+		}
+		want := "check-commit-messages: PASS: checked 0 commit(s)"
+		if strings.TrimSpace(pyOut) != want || strings.TrimSpace(goOut) != want {
+			t.Fatalf("output mismatch\npython:\n%s\ngo:\n%s", pyOut, goOut)
+		}
+	})
 }
