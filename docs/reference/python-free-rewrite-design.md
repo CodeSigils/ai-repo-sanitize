@@ -611,6 +611,8 @@ in-memory parse; object written via `hash-object -w`), same command/environment:
   for 50 commits (read-only plan: snapshot/ref checks + staging-result verification).
 - `TestApplyStagingRewriteToSourceBranchesSubprocessCountLinear`: **27 git subprocess invocations**
   for 50 commits (plan + batched object transfer + CAS update-ref transaction + post-verify).
+- `TestPreflightLocalBranchRewriteSubprocessCountLinear`: **111 git subprocess invocations**
+  for 50 commits (end-to-end read-only preflight: snapshot + temp staging clone/rewrite + plan/verify; no source ref/object mutation).
 
 This removes per-commit reads (one batch process per plan) and removes one
 read-back subprocess per rewritten commit. Remaining planner cost is dominated by
