@@ -2,7 +2,7 @@ package sanitize
 
 import (
 	"bytes"
-	"strings"
+	"fmt"
 )
 
 // MessageRewriteCandidate is a read-only rewrite-plan entry for a commit whose
@@ -21,11 +21,13 @@ func planMessageRewrites(dir string) ([]MessageRewriteCandidate, error) {
 	if err := requireRepo(dir); err != nil {
 		return nil, err
 	}
-	ids, err := checkedCommitIDs(dir)
+	_, shaList, err := revListCommitIDs(dir, "--all")
 	if err != nil {
 		return nil, err
 	}
-	shaList := strings.Fields(string(ids))
+	if len(shaList) == 0 {
+		return nil, fmt.Errorf("no reachable commits to scan")
+	}
 	objs, err := readCommitObjectsBatch(dir, shaList)
 	if err != nil {
 		return nil, err

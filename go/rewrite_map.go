@@ -71,11 +71,13 @@ func planRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string
 	if same {
 		return nil, nil, fmt.Errorf("staging dir must not share object store with source: %s", sourceDir)
 	}
-	ids, err := checkedCommitIDsTopoReverse(sourceDir)
+	_, shaList, err := revListCommitIDs(sourceDir, "--all", "--reverse", "--topo-order")
 	if err != nil {
 		return nil, nil, err
 	}
-	shaList := strings.Fields(string(ids))
+	if len(shaList) == 0 {
+		return nil, nil, fmt.Errorf("no reachable commits to scan")
+	}
 	objs, err := readCommitObjectsBatch(sourceDir, shaList)
 	if err != nil {
 		return nil, nil, err

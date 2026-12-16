@@ -169,20 +169,28 @@ func checkedCommitIDsTopoReverse(dir string) ([]byte, error) {
 	return checkedCommitIDsWithArgs(dir, "--all", "--reverse", "--topo-order")
 }
 
-func checkedCommitIDsWithArgs(dir string, revListArgs ...string) ([]byte, error) {
+func revListCommitIDs(dir string, revListArgs ...string) ([]byte, []string, error) {
 	replacements, err := git(dir, "--no-replace-objects", "for-each-ref", "--format=%(refname)", "refs/replace/")
 	if err != nil {
-		return nil, fmt.Errorf("could not inspect Git replacement refs: %w", err)
+		return nil, nil, fmt.Errorf("could not inspect Git replacement refs: %w", err)
 	}
 	if len(bytes.TrimSpace(replacements)) != 0 {
-		return nil, fmt.Errorf("replacement refs are present; refusing scan")
+		return nil, nil, fmt.Errorf("replacement refs are present; refusing scan")
 	}
 	args := append([]string{"--no-replace-objects", "rev-list"}, revListArgs...)
 	ids, err := git(dir, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	commits := strings.Fields(string(ids))
+	return ids, commits, nil
+}
+
+func checkedCommitIDsWithArgs(dir string, revListArgs ...string) ([]byte, error) {
+	ids, commits, err := revListCommitIDs(dir, revListArgs...)
+	if err != nil {
+		return nil, err
+	}
 	if len(commits) == 0 {
 		return nil, fmt.Errorf("no reachable commits to scan")
 	}

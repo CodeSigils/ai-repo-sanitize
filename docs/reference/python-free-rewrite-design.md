@@ -579,14 +579,17 @@ Measured on Linux amd64 (`13th Gen Intel(R) Core(TM) i7-13700K`), `go1.27.5`,
 - `BenchmarkPlanRewriteMapLinear200` (200 commits, ~20% messages rewritten): `444154787 ns/op` (~444 ms), 1 iteration.
 - `BenchmarkPlanRewriteMapMergeHeavy50` (151 commits, 50 merge commits, every side commit rewritten): `339813706 ns/op` (~340 ms), 1 iteration.
 
-Subprocess count was not directly instrumented in this run; structural estimate
-from `planRewriteMap` path is roughly `~24 + N_reads + M_writes` git subprocesses
-(requireRepo/config/ref checks + rev-list/cat-file snapshot + one `git cat-file
-commit` per commit + one `git hash-object -w` per changed commit), i.e. ~244 for
-the 200-commit linear case. Peak RSS was not captured (`/usr/bin/time`/strace
-unavailable in this environment). This is baseline evidence only (single
-iteration, synthetic disposable repos, no cross-platform claim); it supports
-evaluating a bounded `git cat-file --batch` reader before any optimization.
+Subprocess count was not directly instrumented in the first run (structural
+estimate was rough). After batch reads, a PATH-wrapped git counter
+(`go/rewrite_perf_count_test.go::TestPlanRewriteMapSubprocessCountLinear200`)
+measured **419 git subprocess invocations** for the 200-commit linear case
+(20 commits with attribution; parent-remap cascade makes 199 rewritten commits).
+Breakdown is dominated by per-rewritten-commit `hash-object -w` + read-back
+`cat-file` in `rewriteCommitMessageInStaging` (2 per rewritten commit), plus
+fixed repo/ref checks and one batch read. Peak RSS was not captured
+(`/usr/bin/time`/strace unavailable in this environment). This is baseline
+evidence only (single iteration, synthetic disposable repos, no cross-platform
+claim).
 
 After bounded `git cat-file --batch` read path (`readCommitObjectsBatch` in
 `go/commit_object.go`, used by `planRewriteMap`/`planMessageRewrites`; verifier
@@ -595,6 +598,7 @@ still reads per-commit), same command/environment (2026-12-16):
 - `BenchmarkPlanRewriteMapLinear200`: `310215043 ns/op` (~310 ms), 1 iteration.
 - `BenchmarkPlanRewriteMapMergeHeavy50`: `236431252 ns/op` (~236 ms), 1 iteration.
 
-This reduces per-commit read subprocesses to one batch process per plan; changed
-object writes remain one `hash-object` per changed commit. Same safety/parsing
-invariants and tests pass (`go test -count=1 ./...`).
+This removes per-commit read subprocesses (one batch process per plan) but
+changed-object write+read-back still costs 2 subprocesses per rewritten commit;
+parent-remap cascades amplify this. Next candidate is bounded batch writing/read-back
+reduction with equivalence + failure-injection evidence.
