@@ -280,3 +280,49 @@ func mustGitOut(t *testing.T, dir string, args ...string) []byte {
 	}
 	return out
 }
+
+func TestPreflightCommandNoAttributionAllUnchanged(t *testing.T) {
+	work := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q", "--initial-branch", "master")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "t@example.com")
+	git("config", "commit.gpgsign", "false")
+	git("commit", "--allow-empty", "-m", "root")
+	git("commit", "--allow-empty", "-m", "clean")
+
+	beforeMaster := strings.TrimSpace(string(mustGitOut(t, work, "rev-parse", "refs/heads/master")))
+
+	var out strings.Builder
+	code := runWithOutput([]string{"preflight", "--path", work, "--format", "json"}, &out)
+	if code != 0 {
+		t.Fatalf("exit=%d out=%s", code, out.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out.String())
+	}
+	if got["command"] != "preflight" || got["scope"] != "local_branch_refs" {
+		t.Fatalf("unexpected payload: %#v", got)
+	}
+	if got["total_updates"].(float64) != 1 {
+		t.Fatalf("total_updates=%v", got["total_updates"])
+	}
+	changed, _ := got["changed_branches"].([]any)
+	unchanged, _ := got["unchanged_branches"].([]any)
+	if len(changed) != 0 || len(unchanged) != 1 || unchanged[0].(string) != "master" {
+		t.Fatalf("changed=%#v unchanged=%#v", changed, unchanged)
+	}
+
+	afterMaster := strings.TrimSpace(string(mustGitOut(t, work, "rev-parse", "refs/heads/master")))
+	if beforeMaster != afterMaster {
+		t.Fatalf("master changed: before=%s after=%s", beforeMaster, afterMaster)
+	}
+}
