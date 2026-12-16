@@ -1278,3 +1278,49 @@ func TestCheckPreviewPullRefScanPortMatchesPython(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckPreviewEmptyRepoPortMatchesPython(t *testing.T) {
+	python := "python3"
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	goDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyEnv := []string{"PYTHONPATH=" + filepath.Join(goDir, "..", "src")}
+	bin := filepath.Join(t.TempDir(), "ai-repo-sanitize")
+	build := exec.Command("go", "-C", goDir, "build", "-o", bin, "./cmd/ai-repo-sanitize")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build go port: %v\n%s", err, out)
+	}
+
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	run := func(name string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+	}
+	run("git", "init", "--initial-branch", "master", repo)
+
+	for _, sub := range []string{"check", "preview"} {
+		sub := sub
+		t.Run(sub, func(t *testing.T) {
+			pyExit, pyOut := runCLI(t, repo, pyEnv, python, "-m", "ai_repo_sanitize.cli", sub, "--path", repo)
+			goExit, goOut := runCLI(t, repo, nil, bin, sub, "--path", repo)
+			if pyExit != goExit || pyExit != 1 {
+				t.Fatalf("exit mismatch python=%d go=%d\npython:\n%s\ngo:\n%s", pyExit, goExit, pyOut, goOut)
+			}
+			if pyOut != goOut {
+				t.Fatalf("output mismatch\npython:\n%q\ngo:\n%q", pyOut, goOut)
+			}
+			if !strings.Contains(pyOut, "error: no reachable commits to scan") {
+				t.Fatalf("unexpected output:\n%s", pyOut)
+			}
+		})
+	}
+}
