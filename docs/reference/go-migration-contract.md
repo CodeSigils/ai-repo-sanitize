@@ -29,6 +29,13 @@ not assert complete coverage or approve cutover.
 | RW-04 | When a remote parses as owner/repository, query contributors; the snapshot is informational. Token order is `GH_TOKEN`, then `GITHUB_TOKEN`. Python retries a transient network failure once but does not retry HTTP errors. | `platform.py`; `tests/test_platform.py` | Fake-transport tests cover Go request and response-read retries, HTTP errors, malformed responses, and token precedence. Go rejects responses larger than 4 MiB; Python has no equivalent size limit. Full API-response parity remains unverified. |
 | RW-05 | `--nudge-cache` is separately opt-in and may push a scratch branch and change the default branch, even without `--push`. This is not a read-only operation. | `platform.py::toggle_default_branch`; `pipeline.py` | Both paths restrict the API target to github.com, check origin against the backup and compare the live default branch. Both bind scratch creation to the verified commit, require a newly created ref, protect deletion with a lease, and attempt restore after an ambiguous switch. Fake-API and disposable-remote tests exercise refusal and recovery. Both have subprocess tests for SIGTERM after a fake switch; Python requires the main thread and restores its previous handler. SIGTERM during scratch creation may leave an orphan ref; external default-branch races, other signal timings and actual GitHub behavior remain unverified. Never test on a real remote. |
 
+For RW-02, Python and Go also reject a symbolic-target change on an enumerated
+ref, while allowing its OID to change. Disposable tests convert a direct ref
+to a symbolic ref during filter-repo and verify refusal and an unchanged remote:
+`tests/test_integration.py::EndToEndRewriteTest::test_symbolic_ref_change_during_filter_is_refused`
+and `go/rewrite_failure_test.go::TestRewriteRejectsSymbolicRefChangeDuringFilter`.
+This does not prevent changes after the fingerprint comparison.
+
 For RW-02, both implementations now pass an explicit list of refs with
 replacement lookup disabled and select `--replace-refs update-no-add`. In
 disposable tests, a replacement ref introduced after enumeration survives

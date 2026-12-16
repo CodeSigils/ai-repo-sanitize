@@ -280,6 +280,17 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Symbolic-ref change during rewrite (2026-12-16, disposable local fixtures)**
+    — A wrapper changed an enumerated direct branch ref into a symbolic ref
+    after filter-repo. Before the fix, both Python and Go accepted the change
+    and published to the disposable remote. Both now refuse symbolic-target
+    changes even for enumerated refs, while still allowing their OIDs to change
+    during a rewrite. Tests preserve the changed local ref and verify the
+    remote tip remains unchanged:
+    `tests/test_integration.py::EndToEndRewriteTest::test_symbolic_ref_change_during_filter_is_refused`
+    and `go/rewrite_failure_test.go::TestRewriteRejectsSymbolicRefChangeDuringFilter`.
+    This does not freeze refs or cover changes after the fingerprint comparison.
+
   - **Benign ref added/deleted during rewrite window (2026-12-15, disposable local
     fixtures)** — Added case: wrapper created `refs/heads/benign-injected`
     pointing to a clean commit (no attribution) during filter-repo. Before this

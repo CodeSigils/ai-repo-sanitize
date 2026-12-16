@@ -209,6 +209,14 @@ local gate commands) unless marked otherwise; it is not cutover proof.
 
 ## Executable fixture-matrix checklist (planning, no cutover)
 
+The current Python and Go fingerprint guards reject a changed symbolic target
+even when the ref was selected for rewriting. Disposable tests cover conversion
+of a selected direct ref to a symbolic ref, with no remote update:
+`tests/test_integration.py::EndToEndRewriteTest::test_symbolic_ref_change_during_filter_is_refused`
+and `go/rewrite_failure_test.go::TestRewriteRejectsSymbolicRefChangeDuringFilter`.
+OID changes to selected refs and changes after the fingerprint check remain
+outside this evidence.
+
 Use this checklist to turn the matrix above into gateable work. A row is "green"
 only when the named fixture/test passes on a supported platform and the
 contract/docs record the same claim. Disposable local fixtures only; no real

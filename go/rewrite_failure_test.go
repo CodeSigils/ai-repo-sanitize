@@ -113,6 +113,36 @@ func TestRewriteRejectsBenignRefDeletedDuringFilter(t *testing.T) {
 	}
 }
 
+func TestRewriteRejectsSymbolicRefChangeDuringFilter(t *testing.T) {
+	filter, err := exec.LookPath("git-filter-repo")
+	if err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	root, work, remote := leaseFixture(t)
+	before := runGit(t, work, "rev-parse", "HEAD")
+	runGit(t, work, "update-ref", "refs/heads/keep-me", before)
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n\"$TEST_FILTER\" \"$@\" || exit $?\ngit symbolic-ref refs/heads/keep-me refs/heads/master || exit $?\n"
+	if err := os.WriteFile(filepath.Join(fake, "git-filter-repo"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_FILTER", filter)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: filepath.Join(root, "backup.git"), Push: true})
+	if err == nil || report.Pushed || !strings.Contains(err.Error(), "changed refs/heads/keep-me") {
+		t.Fatalf("expected changed-ref refusal: report=%+v err=%v", report, err)
+	}
+	if got := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master"); got != before {
+		t.Fatal("remote history changed")
+	}
+	if got := runGit(t, work, "symbolic-ref", "refs/heads/keep-me"); got != "refs/heads/master" {
+		t.Fatalf("symbolic target changed: %s", got)
+	}
+}
+
 func TestRewriteRejectsDirtyWorkTreeBeforeBackup(t *testing.T) {
 	for _, scenario := range []string{"unstaged", "staged", "untracked"} {
 		t.Run(scenario, func(t *testing.T) {

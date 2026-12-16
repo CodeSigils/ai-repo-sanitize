@@ -90,7 +90,9 @@ def _unexpected_ref_changes(
         if name not in after:
             changes.append(f"deleted {name}")
             continue
-        if before[name] != after[name] and name not in allowed:
+        if before[name][1] != after[name][1] or (
+            before[name][0] != after[name][0] and name not in allowed
+        ):
             changes.append(f"changed {name}")
     for name in sorted(after):
         if name not in before:

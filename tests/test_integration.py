@@ -933,6 +933,49 @@ class EndToEndRewriteTest(unittest.TestCase):
         )
         self.assertNotEqual(remote_deleted.returncode, 0)
 
+    def test_symbolic_ref_change_during_filter_is_refused(self) -> None:
+        before = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        subprocess.run(
+            ["git", "update-ref", "refs/heads/keep-me", before], cwd=self.work, check=True,
+        )
+        executable = shutil.which("git-filter-repo") or str(
+            Path(sys.executable).parent / "git-filter-repo"
+        )
+        fake = self.root / "fakebin-symbolic-ref"
+        fake.mkdir()
+        wrapper = fake / "git-filter-repo"
+        wrapper.write_text(
+            '#!/bin/sh\n"$TEST_FILTER" "$@" || exit $?\n'
+            'git symbolic-ref refs/heads/keep-me refs/heads/master || exit $?\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_FILTER": executable,
+        })
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir",
+             str(self.root / "symbolic-ref-race-backup.git"), "--push"],
+            env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("changed refs/heads/keep-me", result.stderr)
+        remote_master = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(remote_master, before)
+        symbolic_target = subprocess.run(
+            ["git", "symbolic-ref", "refs/heads/keep-me"], cwd=self.work,
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(symbolic_target, "refs/heads/master")
+
     def test_corrupted_injected_object_during_filter_fails_closed(self) -> None:
         before = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,

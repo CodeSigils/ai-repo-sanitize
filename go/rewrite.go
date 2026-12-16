@@ -444,10 +444,8 @@ func unexpectedRefChanges(before, after map[string]refInfo, allowed map[string]s
 			changes = append(changes, "deleted "+name)
 			continue
 		}
-		if _, planned := allowed[name]; planned {
-			continue
-		}
-		if a != b {
+		_, planned := allowed[name]
+		if a.symref != b.symref || (a.oid != b.oid && !planned) {
 			changes = append(changes, "changed "+name)
 		}
 	}
