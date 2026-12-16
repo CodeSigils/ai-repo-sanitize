@@ -280,6 +280,17 @@ contract changes.
     namespace, concurrent ref transactions, crash consistency, or real-remote
     behavior.
 
+  - **Post-push marker write failure (2026-12-16, disposable local fixtures)**
+    — A wrapper let a push to a local bare remote succeed, then obstructed the
+    temporary marker path before returning success. Both implementations stopped
+    when writing `pushed`, left `publish-started` with the original and verified
+    tips, made one push attempt, and preserved the original backup. The remote
+    already held the verified tip. Evidence:
+    `tests/test_integration.py::EndToEndRewriteTest::test_post_push_marker_failure_preserves_publish_started`
+    and `go/rewrite_failure_test.go::TestPostPushMarkerFailurePreservesPublishStarted`.
+    This is a marker-write failure after a successful local push, not evidence
+    for interrupted transport, process kill, power loss, or real-host behavior.
+
   - **Post-rewrite marker write failure (2026-12-16, disposable local fixtures)**
     — A wrapper ran filter-repo and then obstructed the temporary marker path.
     The attempted `rewritten-unverified` update failed after the local branch

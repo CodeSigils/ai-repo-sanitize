@@ -240,6 +240,11 @@ stops before push and retains `backup-ready`, while backup and remote retain
 their original tips:
 `tests/test_integration.py::EndToEndRewriteTest::test_post_rewrite_marker_write_failure_preserves_previous_marker`
 and `go/rewrite_state_test.go::TestPostRewriteMarkerWriteFailurePreservesPreviousMarker`.
+An obstructed `pushed` marker update after a successful local push leaves
+`publish-started` while the remote already holds the verified tip; both paths
+make one push attempt and preserve the original backup:
+`tests/test_integration.py::EndToEndRewriteTest::test_post_push_marker_failure_preserves_publish_started`
+and `go/rewrite_failure_test.go::TestPostPushMarkerFailurePreservesPublishStarted`.
 Other marker-write failure boundaries remain unverified.
 
 Use this checklist to turn the matrix above into gateable work. A row is "green"

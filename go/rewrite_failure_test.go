@@ -581,6 +581,57 @@ func TestRewritePushAcceptedThenErrorReportsAmbiguousOutcome(t *testing.T) {
 	}
 }
 
+func TestPostPushMarkerFailurePreservesPublishStarted(t *testing.T) {
+	if _, err := exec.LookPath("git-filter-repo"); err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, work, remote := leaseFixture(t)
+	original := runGit(t, work, "rev-parse", "HEAD")
+	backup := filepath.Join(root, "backup.git")
+	temporaryMarker := backup + ".rewrite-state.json.tmp"
+	fake := filepath.Join(root, "fakebin")
+	if err := os.Mkdir(fake, 0755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = push ]; then printf 'push\\n' >> \"$TEST_PUSH_LOG\"; \"$TEST_REAL_GIT\" \"$@\" || exit $?; mkdir \"$TEST_MARKER_TMP\" || exit $?; exit 0; fi; done\nexec \"$TEST_REAL_GIT\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(fake, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "push-attempts")
+	t.Setenv("TEST_REAL_GIT", realGit)
+	t.Setenv("TEST_PUSH_LOG", log)
+	t.Setenv("TEST_MARKER_TMP", temporaryMarker)
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
+	if err == nil || !report.Pushed || !strings.Contains(err.Error(), temporaryMarker) {
+		t.Fatalf("expected post-push marker failure: report=%+v err=%v", report, err)
+	}
+	attempts, err := os.ReadFile(log)
+	if err != nil || string(attempts) != "push\n" {
+		t.Fatalf("push attempts=%q err=%v", attempts, err)
+	}
+	data, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	remoteTip := runGit(t, root, "--git-dir", remote, "rev-parse", "refs/heads/master")
+	backupTip := runGit(t, root, "--git-dir", backup, "rev-parse", "refs/heads/master")
+	if state["phase"] != "publish-started" || state["expected_remote"] != original || remoteTip == original || state["verified_tip"] != remoteTip || backupTip != original {
+		t.Fatalf("state=%v remote=%s backup=%s original=%s", state, remoteTip, backupTip, original)
+	}
+	if info, err := os.Stat(temporaryMarker); err != nil || !info.IsDir() {
+		t.Fatalf("marker obstruction not preserved: %v", err)
+	}
+}
+
 func TestRewritePushFailureRecordsPublishStartedMarker(t *testing.T) {
 	filter, err := exec.LookPath("git-filter-repo")
 	if err != nil {

@@ -61,6 +61,11 @@ the previous `backup-ready` marker and stop before push, with backup and remote
 unchanged:
 `tests/test_integration.py::EndToEndRewriteTest::test_post_rewrite_marker_write_failure_preserves_previous_marker`
 and `go/rewrite_state_test.go::TestPostRewriteMarkerWriteFailurePreservesPreviousMarker`.
+An obstructed `pushed` marker write after a successful local push leaves
+`publish-started` while the remote holds the verified tip; both paths attempt
+push once and retain the original backup:
+`tests/test_integration.py::EndToEndRewriteTest::test_post_push_marker_failure_preserves_publish_started`
+and `go/rewrite_failure_test.go::TestPostPushMarkerFailurePreservesPublishStarted`.
 Marker-write failures at other phases remain unverified.
 
 For RW-02, both implementations now pass an explicit list of refs with

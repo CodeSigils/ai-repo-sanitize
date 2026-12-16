@@ -671,6 +671,58 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertNotEqual(remote, original)
         self.assertEqual(remote, state["verified_tip"])
 
+    def test_post_push_marker_failure_preserves_publish_started(self) -> None:
+        import json
+
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        fake = self.root / "fake-post-push-marker"
+        fake.mkdir()
+        wrapper = fake / "git"
+        wrapper.write_text(
+            '#!/bin/sh\nfor arg in "$@"; do if [ "$arg" = "push" ]; then '
+            'printf "push\\n" >> "$TEST_PUSH_LOG"; "$TEST_GIT" "$@" || exit $?; '
+            'mkdir "$TEST_MARKER_TMP" || exit $?; exit 0; fi; done\n'
+            'exec "$TEST_GIT" "$@"\n', encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        backup = self.root / "backup-post-push-marker.git"
+        temporary_marker = self.root / "backup-post-push-marker.git.rewrite-state.json.tmp"
+        log = self.root / "post-push-attempts"
+        environment = os.environ.copy()
+        environment.update({
+            "PATH": str(fake) + os.pathsep + environment.get("PATH", ""),
+            "TEST_GIT": str(real_git), "TEST_PUSH_LOG": str(log),
+            "TEST_MARKER_TMP": str(temporary_marker),
+        })
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], env=environment, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("could not write rewrite state for phase 'pushed'", result.stderr)
+        self.assertIn("inspect the backup, worktree and remote", result.stderr)
+        self.assertEqual(log.read_text(encoding="utf-8").splitlines(), ["push"])
+        state = json.loads(backup.with_name(backup.name + ".rewrite-state.json").read_text())
+        remote = subprocess.run(
+            ["git", "--git-dir", str(self.bare), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        backup_tip = subprocess.run(
+            ["git", "--git-dir", str(backup), "rev-parse", "refs/heads/master"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(state["phase"], "publish-started")
+        self.assertEqual(state["expected_remote"], original)
+        self.assertNotEqual(remote, original)
+        self.assertEqual(state["verified_tip"], remote)
+        self.assertEqual(backup_tip, original)
+        self.assertTrue(temporary_marker.is_dir())
+
     def test_replacement_added_before_filter_is_not_published_or_lost(self) -> None:
         before = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
