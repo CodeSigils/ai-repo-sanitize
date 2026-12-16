@@ -16,6 +16,10 @@ type refUpdate struct {
 // atomicUpdateRefs applies ref updates as a single git update-ref transaction.
 // Each update is compare-and-swap: it fails if the current value is not Old.
 // This is an experimental non-wired helper.
+//
+// On command failure the transaction outcome is uncertain: git may have
+// committed the transaction before reporting an error. Callers must treat
+// failure as "refs may have changed" and verify state before any retry.
 func atomicUpdateRefs(dir string, updates []refUpdate) error {
 	if len(updates) == 0 {
 		return nil
@@ -37,7 +41,16 @@ func atomicUpdateRefs(dir string, updates []refUpdate) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git update-ref transaction: %w: %s", err, strings.TrimSpace(stderr.String()))
+		desc := strings.TrimSpace(stderr.String())
+		return fmt.Errorf("git update-ref transaction outcome uncertain (refs may have changed; verify before retry): %w: %s; updates=%s", err, desc, formatRefUpdates(updates))
 	}
 	return nil
+}
+
+func formatRefUpdates(updates []refUpdate) string {
+	parts := make([]string, 0, len(updates))
+	for _, u := range updates {
+		parts = append(parts, fmt.Sprintf("%s:%s->%s", u.Ref, u.Old, u.New))
+	}
+	return strings.Join(parts, ",")
 }

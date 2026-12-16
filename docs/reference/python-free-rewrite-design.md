@@ -623,8 +623,14 @@ and `go/apply_local.go` `applyStagingRewriteToSourceBranches` (tests only, non-w
 prove compare-and-swap all-or-nothing local ref updates from a captured snapshot
 after staging-result verification/object transfer in disposable repos. Failure-injection
 tests prove stale snapshot / moved source ref / tampered staging fail closed without
-partial source ref movement (`go/ref_tx_test.go`, `go/apply_local_test.go`). This does
-**not** prove publish/lease binding, remote behavior, crash/power-loss boundaries,
+partial source ref movement (`go/ref_tx_test.go`, `go/apply_local_test.go`). Follow-up
+hardening (same day): apply requires an exact duplicate-free match between snapshot
+local-branch scope and results; unchanged known branch refs are included in the CAS
+transaction (so a moved unchanged ref fails closed atomically); update-ref command
+failures and post-apply verification failures are reported as uncertain outcome (refs
+may have changed; verify before retry); `AnalyzeRewriteScope` derives counts from one
+traversal and refuses detectable ref drift. This does **not** prove publish/lease
+binding, remote behavior, crash/power-loss boundaries, new-ref-creation freezing,
 concurrent writers beyond tested CAS cases, or cutover safety.
 
 - **Snapshot binding:** capture source ref fingerprint + target branch tips + remote URL/fetch-push/HEAD metadata (as applicable) before planning. The rewrite plan/result is valid only for that named snapshot.

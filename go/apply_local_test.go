@@ -1,7 +1,11 @@
 package sanitize
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -122,5 +126,211 @@ func TestApplyStagingRewriteToSourceBranchesIsAtomicOnStaleOneRef(t *testing.T) 
 	}
 	if got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/feature")); got != featureOld {
 		t.Fatalf("feature changed: %s", got)
+	}
+}
+
+func TestApplyStagingRewriteToSourceBranchesFailsOnIncompleteResultSet(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "main\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Supply only master result.
+	filtered := []StagingRewriteResult{}
+	for _, r := range results {
+		if r.Branch == "master" {
+			filtered = append(filtered, r)
+		}
+	}
+	if len(filtered) != 1 {
+		t.Fatalf("expected one master result, got %d", len(filtered))
+	}
+	err = applyStagingRewriteToSourceBranches(src, staging, filtered, before)
+	if err == nil || !strings.Contains(err.Error(), "do not match snapshot branch scope") {
+		t.Fatalf("expected scope mismatch, got: %v", err)
+	}
+	// Side branch must remain unchanged and still contain attribution.
+	sideMsg := runGit(t, src, "log", "-1", "--format=%B", "refs/heads/side")
+	if !strings.Contains(sideMsg, "Co-authored-by:") {
+		t.Fatalf("side branch message unexpectedly changed: %q", sideMsg)
+	}
+	masterTip := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	for _, r := range results {
+		if r.Branch == "master" && masterTip != r.OldTip {
+			t.Fatalf("master changed on failure: got %s want %s", masterTip, r.OldTip)
+		}
+	}
+}
+
+func TestApplyStagingRewriteToSourceBranchesFailsWhenUnchangedRefMovesBeforeTransaction(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	root := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "checkout", "-b", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side-clean")
+	sideOld := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/side"))
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "main\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	masterOld := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sanity: side unchanged, master changed.
+	for _, r := range results {
+		switch r.Branch {
+		case "side":
+			if r.NewTip != r.OldTip {
+				t.Fatalf("side should be unchanged: %+v", r)
+			}
+		case "master":
+			if r.NewTip == r.OldTip {
+				t.Fatalf("master should change: %+v", r)
+			}
+		}
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "moved")
+	// Wrapper: on update-ref --stdin, move side ref once before delegating.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = \"update-ref\" ] && [ ! -f %s ]; then : > %s; %s -C %s update-ref refs/heads/side %s; break; fi; done\nexec %s \"$@\"\n",
+		strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(root), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = applyStagingRewriteToSourceBranches(src, staging, results, before)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	// Master must not be rewritten by apply.
+	gotMaster := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	if gotMaster != masterOld {
+		t.Fatalf("master changed despite failed transaction: got %s want %s", gotMaster, masterOld)
+	}
+	// Side was moved by simulated race (to root) - proves it was outside old protection before.
+	gotSide := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/side"))
+	if gotSide != root {
+		t.Fatalf("side race simulation did not apply: got %s want %s", gotSide, root)
+	}
+	_ = sideOld
+}
+
+func TestApplyStagingRewriteToSourceBranchesReportsUncertainWhenUpdateRefCommitsButErrors(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].NewTip == results[0].OldTip {
+		t.Fatalf("expected one changed result: %+v", results)
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "fired")
+	// Wrapper: let update-ref transaction commit, then report failure.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = \"update-ref\" ] && [ ! -f %s ]; then : > %s; %s \"$@\"; exit 1; fi; done\nexec %s \"$@\"\n",
+		strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = applyStagingRewriteToSourceBranches(src, staging, results, before)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "outcome uncertain") || !strings.Contains(err.Error(), "refs may have changed") {
+		t.Fatalf("expected uncertain-state error, got: %v", err)
+	}
+	// Ref actually changed despite error.
+	got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	if got != results[0].NewTip {
+		t.Fatalf("expected committed ref change despite wrapper error: got %s want %s", got, results[0].NewTip)
+	}
+}
+
+func TestApplyStagingRewriteToSourceBranchesReportsUncertainWhenPostVerifyFails(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "applied")
+	// Let transaction succeed; fail post-apply refFingerprint.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = \"update-ref\" ]; then %s \"$@\"; rc=$?; if [ $rc -eq 0 ]; then : > %s; fi; exit $rc; fi; done\nif [ -f %s ]; then for a in \"$@\"; do if [ \"$a\" = \"for-each-ref\" ]; then echo 'simulated post-verify failure' >&2; exit 1; fi; done; fi\nexec %s \"$@\"\n",
+		strconv.Quote(realGit), strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = applyStagingRewriteToSourceBranches(src, staging, results, before)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "post-apply verification failed") || !strings.Contains(err.Error(), "refs may have changed") {
+		t.Fatalf("expected post-apply uncertain-state error, got: %v", err)
+	}
+	// Ref was actually changed.
+	got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	if got != results[0].NewTip {
+		t.Fatalf("expected ref changed before post-verify failure: got %s want %s", got, results[0].NewTip)
 	}
 }

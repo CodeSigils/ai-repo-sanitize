@@ -8,51 +8,98 @@ import (
 // applyStagingRewriteToSourceBranches applies verified staging-rewrite results
 // to local source branch refs as a single compare-and-swap transaction.
 // Experimental, non-wired: no publish, no backup orchestration, no CLI.
+//
+// Safety contract:
+//   - requires an exact, duplicate-free match between snapshot local-branch scope
+//     and results before any object transfer or ref update
+//   - verifies every result against source/staging before mutation
+//   - applies all branch ref updates (including unchanged refs) in one CAS
+//     transaction so unchanged known branches are also protected by expected old values
+//   - cannot freeze creation of new refs; callers must treat ref-creation races as
+//     outside this transaction's guarantee and verify repository state
+//   - on transaction/post-apply verification failure, refs may already have changed;
+//     callers must not retry blindly without inspection
 func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) error {
-	if len(results) == 0 {
-		return fmt.Errorf("no rewrite results")
+	scope := classifyRefScope(beforeRefs)
+	if scope.HasUnsupported {
+		return fmt.Errorf("unsupported ref scope for local branch apply: %s", scope.UnsupportedSummary())
 	}
+	branchRefs := map[string]bool{}
+	for _, ref := range scope.Branches {
+		branchRefs[ref] = true
+	}
+	if len(branchRefs) == 0 {
+		return fmt.Errorf("no local branch refs in snapshot")
+	}
+	if len(results) != len(branchRefs) {
+		return fmt.Errorf("rewrite results do not match snapshot branch scope: got %d results for %d branches", len(results), len(branchRefs))
+	}
+	seen := map[string]bool{}
+	byRef := map[string]StagingRewriteResult{}
+	for _, res := range results {
+		name := strings.TrimSpace(res.Branch)
+		if name == "" {
+			return fmt.Errorf("rewrite result has empty branch name")
+		}
+		ref := "refs/heads/" + name
+		if seen[ref] {
+			return fmt.Errorf("duplicate rewrite result for %s", ref)
+		}
+		seen[ref] = true
+		before, ok := beforeRefs[ref]
+		if !ok {
+			return fmt.Errorf("rewrite result does not match snapshot branch scope: %s", ref)
+		}
+		if res.OldTip != before.oid {
+			return fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, before.oid, res.OldTip)
+		}
+		byRef[ref] = res
+	}
+	for ref := range branchRefs {
+		if !seen[ref] {
+			return fmt.Errorf("missing rewrite result for snapshot branch: %s", ref)
+		}
+	}
+
 	afterRefs, err := refFingerprint(sourceDir)
 	if err != nil {
 		return err
 	}
-	if len(afterRefs) != len(beforeRefs) {
+	if !sameRefFingerprint(beforeRefs, afterRefs) {
 		return fmt.Errorf("source refs changed before apply (snapshot mismatch)")
 	}
-	for name, before := range beforeRefs {
-		after, ok := afterRefs[name]
-		if !ok || after != before {
-			return fmt.Errorf("source ref changed before apply (snapshot mismatch): %s", name)
-		}
-	}
-	updates := []refUpdate{}
-	for _, res := range results {
+
+	for _, ref := range scope.Branches {
+		res := byRef[ref]
 		if err := verifyStagingRewriteResult(sourceDir, stagingDir, res); err != nil {
 			return fmt.Errorf("verify before apply (%s): %w", res.Branch, err)
 		}
-		ref := "refs/heads/" + res.Branch
-		before, ok := beforeRefs[ref]
-		if !ok {
-			return fmt.Errorf("source ref missing from snapshot: %s", ref)
-		}
-		if before.oid != res.OldTip {
-			return fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, before.oid, res.OldTip)
-		}
+	}
+
+	updates := make([]refUpdate, 0, len(scope.Branches))
+	needsObjectTransfer := false
+	for _, ref := range scope.Branches {
+		res := byRef[ref]
+		updates = append(updates, refUpdate{Ref: ref, Old: res.OldTip, New: res.NewTip})
 		if res.NewTip != res.OldTip {
-			updates = append(updates, refUpdate{Ref: ref, Old: res.OldTip, New: res.NewTip})
+			needsObjectTransfer = true
 		}
 	}
-	if len(updates) == 0 {
+	if !needsObjectTransfer {
 		return nil
 	}
-	// Transfer needed rewritten objects into source object store (no ref updates).
-	seen := map[string]bool{}
-	for _, res := range results {
+
+	// Transfer needed rewritten objects into source object store before ref
+	// transaction. This mutates object storage but not refs; if it fails, refs
+	// remain unchanged.
+	transferred := map[string]bool{}
+	for _, ref := range scope.Branches {
+		res := byRef[ref]
 		for _, e := range res.Entries {
-			if e.OldSHA == e.NewSHA || seen[e.NewSHA] {
+			if e.OldSHA == e.NewSHA || transferred[e.NewSHA] {
 				continue
 			}
-			seen[e.NewSHA] = true
+			transferred[e.NewSHA] = true
 			obj, err := readCommitObject(stagingDir, e.NewSHA)
 			if err != nil {
 				return fmt.Errorf("read staging object %s: %w", e.NewSHA, err)
@@ -62,17 +109,39 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 			}
 		}
 	}
+
 	if err := atomicUpdateRefs(sourceDir, updates); err != nil {
 		return err
 	}
-	// Post-verify: source refs now match new tips.
-	for _, res := range results {
-		got, err := git(sourceDir, "--no-replace-objects", "rev-parse", "--verify", "refs/heads/"+res.Branch+"^{commit}")
-		if err != nil {
-			return fmt.Errorf("post-apply verify %s: %w", res.Branch, err)
+
+	// Post-verify: source refs now match new tips. Failure here means refs may
+	// already have been updated by the transaction.
+	postRefs, err := refFingerprint(sourceDir)
+	if err != nil {
+		return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): %w; updates=%s", err, formatRefUpdates(updates))
+	}
+	if len(postRefs) != len(beforeRefs) {
+		return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): ref set changed (possible new ref creation outside transaction); updates=%s", formatRefUpdates(updates))
+	}
+	for name, before := range beforeRefs {
+		after, ok := postRefs[name]
+		if !ok {
+			return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): missing ref %s; updates=%s", name, formatRefUpdates(updates))
 		}
-		if strings.TrimSpace(string(got)) != res.NewTip {
-			return fmt.Errorf("post-apply tip mismatch for %s: got %s want %s", res.Branch, strings.TrimSpace(string(got)), res.NewTip)
+		res, isBranch := byRef[name]
+		wantOID := before.oid
+		if isBranch {
+			wantOID = res.NewTip
+		} else if after != before {
+			return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): non-branch ref changed %s; updates=%s", name, formatRefUpdates(updates))
+		}
+		if after.oid != wantOID || after.symref != before.symref {
+			return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): ref mismatch %s got=%s want=%s; updates=%s", name, after.oid, wantOID, formatRefUpdates(updates))
+		}
+	}
+	for name := range postRefs {
+		if _, ok := beforeRefs[name]; !ok {
+			return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): unexpected new ref %s (transaction cannot freeze new ref creation); updates=%s", name, formatRefUpdates(updates))
 		}
 	}
 	return nil
