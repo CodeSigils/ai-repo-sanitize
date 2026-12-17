@@ -671,6 +671,14 @@ ref transaction. Failure injection covers edits during planning, verification,
 and object transfer. A refusal after object transfer can leave unreachable
 objects but does not update refs. These observations do not lock the worktree
 against concurrent changes after the final check.
+`rewriteLocalBranches` composes snapshot, isolated staging, dry-run verification,
+and guarded local apply for disposable repositories only. It has no backup,
+publication, or crash-recovery orchestration and is not exposed by the CLI.
+One disposable multi-branch merge fixture runs it with a PATH containing Git but
+no Python or git-filter-repo, checks refs, trees, worktree and original object
+availability, and confirms unsupported tags are refused without ref changes.
+This establishes only that covered local prototype path; it is not runtime parity
+or cutover evidence.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the
