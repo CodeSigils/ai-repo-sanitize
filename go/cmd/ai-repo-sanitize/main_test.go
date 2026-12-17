@@ -395,6 +395,10 @@ func TestPreflightCommandFailsClosedOnBlockedGitEnv(t *testing.T) {
 	cases := []struct{ name, value string }{
 		{"GIT_OBJECT_DIRECTORY", "/tmp/not-allowed"},
 		{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "/tmp/not-allowed"},
+		{"GIT_COMMON_DIR", "/tmp/not-allowed"},
+		{"GIT_DIR", "/tmp/not-allowed"},
+		{"GIT_WORK_TREE", "/tmp/not-allowed"},
+		{"GIT_INDEX_FILE", "/tmp/not-allowed"},
 		{"GIT_CONFIG_PARAMETERS", "'user.name=bad'"},
 		{"GIT_CONFIG_COUNT", "1"},
 		{"GIT_CONFIG_KEY_0", "user.name"},
