@@ -81,6 +81,9 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	if report == nil {
 		return fmt.Errorf("publish lease report writer is required")
 	}
+	if len(plan.Entries) == 0 || len(dryRun.Entries) == 0 {
+		return fmt.Errorf("publish plan is empty")
+	}
 	if err := requireIsolatedStagingEnvironment(); err != nil {
 		return err
 	}
@@ -172,6 +175,7 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	var state struct {
 		Phase      string                  `json:"phase"`
 		WorkDir    string                  `json:"work_dir"`
+		HeadRef    string                  `json:"head_ref"`
 		Entries    []LocalApplyDryRunEntry `json:"entries"`
 		RewriteMap []RewriteMapEntry       `json:"rewrite_map"`
 	}
@@ -189,6 +193,15 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	}
 	if state.Phase != "completed" || state.WorkDir != source || !reflect.DeepEqual(state.Entries, dryRun.Entries) {
 		return fmt.Errorf("backup recovery state does not match local rewrite plan")
+	}
+	if !validBranchRef(state.HeadRef) {
+		return fmt.Errorf("backup recovery state has invalid HEAD")
+	}
+	if err := requireHeadSnapshot(sourceDir, state.HeadRef); err != nil {
+		return fmt.Errorf("source HEAD differs from rewrite snapshot: %w", err)
+	}
+	if err := requireHeadSnapshot(backup, state.HeadRef); err != nil {
+		return fmt.Errorf("backup HEAD differs from rewrite snapshot: %w", err)
 	}
 	backupRefs, err := ObserveLocalBranchRefs(backup)
 	if err != nil {
@@ -242,6 +255,12 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	if !reflect.DeepEqual(backupRefs, verifiedBackup) {
 		return fmt.Errorf("backup refs changed during publish graph verification")
 	}
+	if err := requireHeadSnapshot(sourceDir, state.HeadRef); err != nil {
+		return fmt.Errorf("source HEAD changed during publish graph verification: %w", err)
+	}
+	if err := requireHeadSnapshot(backup, state.HeadRef); err != nil {
+		return fmt.Errorf("backup HEAD changed during publish graph verification: %w", err)
+	}
 	var output strings.Builder
 	output.WriteString("local publish plan (push follows; disposable local remote only)\n")
 	for _, entry := range plan.Entries {
@@ -258,6 +277,12 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	}
 	if err := requireNoLocalURLRewrites(sourceDir); err != nil {
 		return err
+	}
+	if err := requireHeadSnapshot(sourceDir, state.HeadRef); err != nil {
+		return fmt.Errorf("source HEAD changed after publish report: %w", err)
+	}
+	if err := requireHeadSnapshot(backup, state.HeadRef); err != nil {
+		return fmt.Errorf("backup HEAD changed after publish report: %w", err)
 	}
 	currentRefs, err := refFingerprint(sourceDir)
 	if err != nil {
@@ -280,8 +305,27 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	if !bytes.Equal(stateData, currentState) {
 		return fmt.Errorf("backup recovery state changed after publish report")
 	}
-	if err := writeState(backup, map[string]any{"phase": "publish-started", "work_dir": source, "remote_dir": remote, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap, "lease_plan": plan}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "publish-started", "work_dir": source, "head_ref": state.HeadRef, "remote_dir": remote, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap, "lease_plan": plan}); err != nil {
 		return err
+	}
+	startedState, err := readLocalPublishState(backup + ".rewrite-state.json")
+	if err != nil {
+		return fmt.Errorf("read publish-started recovery state: %w", err)
+	}
+	var recorded struct {
+		Phase      string                  `json:"phase"`
+		WorkDir    string                  `json:"work_dir"`
+		HeadRef    string                  `json:"head_ref"`
+		RemoteDir  string                  `json:"remote_dir"`
+		Entries    []LocalApplyDryRunEntry `json:"entries"`
+		RewriteMap []RewriteMapEntry       `json:"rewrite_map"`
+		LeasePlan  PublishLeasePlan        `json:"lease_plan"`
+	}
+	if err := json.Unmarshal(startedState, &recorded); err != nil {
+		return fmt.Errorf("parse publish-started recovery state: %w", err)
+	}
+	if recorded.Phase != "publish-started" || recorded.WorkDir != source || recorded.HeadRef != state.HeadRef || recorded.RemoteDir != remote || !reflect.DeepEqual(recorded.Entries, dryRun.Entries) || !reflect.DeepEqual(recorded.RewriteMap, state.RewriteMap) || !reflect.DeepEqual(recorded.LeasePlan, plan) {
+		return fmt.Errorf("publish-started recovery state does not match verified plan")
 	}
 	args := []string{"-C", sourceDir, "push", "--atomic", "--no-follow-tags", "--recurse-submodules=no"}
 	for _, entry := range plan.Entries {
@@ -296,6 +340,36 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("local publish outcome uncertain; inspect remote before retrying: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	if err := requireHeadSnapshot(sourceDir, state.HeadRef); err != nil {
+		return fmt.Errorf("local publish verification failed; remote may have changed; inspect before retrying: %w", err)
+	}
+	if err := requireHeadSnapshot(backup, state.HeadRef); err != nil {
+		return fmt.Errorf("local publish verification failed; remote may have changed; inspect before retrying: %w", err)
+	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return fmt.Errorf("local publish verification failed; remote may have changed; inspect before retrying: %w", err)
+	}
+	postSource, err := refFingerprint(sourceDir)
+	if err != nil {
+		return fmt.Errorf("local publish verification failed; remote may have changed; inspect before retrying: %w", err)
+	}
+	if !sameRefFingerprint(refs, postSource) {
+		return fmt.Errorf("source refs changed during publish; remote may have changed; inspect before retrying")
+	}
+	postBackup, err := ObserveLocalBranchRefs(backup)
+	if err != nil {
+		return fmt.Errorf("local publish verification failed; remote may have changed; inspect before retrying: %w", err)
+	}
+	if !reflect.DeepEqual(backupRefs, postBackup) {
+		return fmt.Errorf("backup refs changed during publish; remote may have changed; inspect before retrying")
+	}
+	postState, err := readLocalPublishState(backup + ".rewrite-state.json")
+	if err != nil {
+		return fmt.Errorf("local publish verification failed; remote may have changed; inspect before retrying: %w", err)
+	}
+	if !bytes.Equal(startedState, postState) {
+		return fmt.Errorf("recovery state changed during publish; remote may have changed; inspect before retrying")
+	}
 	post, err := ObserveLocalBranchRefs(remote)
 	if err != nil {
 		return fmt.Errorf("local publish verification failed; inspect remote before retrying: %w", err)
@@ -308,7 +382,7 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 			return fmt.Errorf("local publish verification failed for %s; inspect remote before retrying", entry.Ref)
 		}
 	}
-	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "remote_dir": remote, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap, "lease_plan": plan, "pushed": true}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "head_ref": state.HeadRef, "remote_dir": remote, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap, "lease_plan": plan, "pushed": true}); err != nil {
 		return err
 	}
 	return nil

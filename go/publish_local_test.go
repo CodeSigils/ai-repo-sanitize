@@ -172,6 +172,7 @@ func TestPublishLocalLeasePlanRejectsForgedCommitGraph(t *testing.T) {
 	}
 	var state struct {
 		WorkDir    string            `json:"work_dir"`
+		HeadRef    string            `json:"head_ref"`
 		RewriteMap []RewriteMapEntry `json:"rewrite_map"`
 	}
 	if err := json.Unmarshal(marker, &state); err != nil {
@@ -193,7 +194,7 @@ func TestPublishLocalLeasePlanRejectsForgedCommitGraph(t *testing.T) {
 	if !found {
 		t.Fatal("old tip missing from fixture rewrite map")
 	}
-	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": state.WorkDir, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": state.WorkDir, "head_ref": state.HeadRef, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap}); err != nil {
 		t.Fatal(err)
 	}
 	var report bytes.Buffer
@@ -387,6 +388,96 @@ func TestPublishLocalLeasePlanPublishesMultipleRefs(t *testing.T) {
 		if got := runGit(t, backup, "rev-parse", entry.Ref); got != entry.ExpectedRemoteOID {
 			t.Fatalf("backup %s changed: %s", entry.Ref, got)
 		}
+	}
+}
+
+func TestPublishLocalLeasePlanRejectsHeadChangesDuringReport(t *testing.T) {
+	for _, target := range []string{"source", "backup"} {
+		t.Run(target, func(t *testing.T) {
+			src, backup, remote, _, dryRun, plan, observed := multiLocalPublishFixture(t)
+			repo := src
+			if target == "backup" {
+				repo = backup
+			}
+			writer := publishWriterFunc(func(p []byte) (int, error) {
+				runGit(t, repo, "symbolic-ref", "HEAD", "refs/heads/side")
+				return len(p), nil
+			})
+			if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, writer); err == nil || !strings.Contains(err.Error(), "HEAD changed") {
+				t.Fatalf("expected HEAD drift refusal, got %v", err)
+			}
+			after, err := ObserveLocalBranchRefs(remote)
+			if err != nil || len(after) != len(observed) {
+				t.Fatalf("remote changed: %v", err)
+			}
+			for ref, value := range observed {
+				if after[ref] != value {
+					t.Fatalf("remote ref %s changed", ref)
+				}
+			}
+		})
+	}
+}
+
+func TestPublishLocalLeasePlanReportsHeadChangeAfterPush(t *testing.T) {
+	src, backup, remote, _, dryRun, plan, _ := multiLocalPublishFixture(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "pushed")
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = push ] && [ ! -f %s ]; then : > %s; %s \"$@\"; %s -C %s symbolic-ref HEAD refs/heads/side; exit 0; fi; done\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var report bytes.Buffer
+	if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &report); err == nil || !strings.Contains(err.Error(), "remote may have changed") {
+		t.Fatalf("expected uncertain HEAD failure, got %v", err)
+	}
+	for _, entry := range plan.Entries {
+		if got := runGit(t, remote, "rev-parse", entry.Ref); got != entry.NewTip {
+			t.Fatalf("%s=%s, want %s", entry.Ref, got, entry.NewTip)
+		}
+	}
+	if phase := localPublishStatePhase(t, backup); phase != "publish-started" {
+		t.Fatalf("phase=%s", phase)
+	}
+}
+
+func TestPublishLocalLeasePlanReportsLocalChangesAfterPush(t *testing.T) {
+	for _, target := range []string{"source-ref", "backup-head"} {
+		t.Run(target, func(t *testing.T) {
+			src, backup, remote, root, dryRun, plan, _ := multiLocalPublishFixture(t)
+			realGit, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			marker := filepath.Join(bin, "pushed")
+			change := fmt.Sprintf("%s -C %s update-ref refs/heads/side %s", strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(root))
+			if target == "backup-head" {
+				change = fmt.Sprintf("%s -C %s symbolic-ref HEAD refs/heads/side", strconv.Quote(realGit), strconv.Quote(backup))
+			}
+			script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = push ] && [ ! -f %s ]; then : > %s; %s \"$@\"; %s; exit 0; fi; done\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), change, strconv.Quote(realGit))
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			var report bytes.Buffer
+			if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &report); err == nil || !strings.Contains(err.Error(), "remote may have changed") {
+				t.Fatalf("expected uncertain outcome, got %v", err)
+			}
+			for _, entry := range plan.Entries {
+				if got := runGit(t, remote, "rev-parse", entry.Ref); got != entry.NewTip {
+					t.Fatalf("%s=%s, want %s", entry.Ref, got, entry.NewTip)
+				}
+			}
+			if phase := localPublishStatePhase(t, backup); phase != "publish-started" {
+				t.Fatalf("phase=%s", phase)
+			}
+		})
 	}
 }
 
