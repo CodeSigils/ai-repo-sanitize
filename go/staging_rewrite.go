@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -13,12 +14,22 @@ func cloneForStaging(sourceDir, stagingDir string) error {
 	if err := requireIsolatedStagingEnvironment(); err != nil {
 		return err
 	}
+	source, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return err
+	}
+	staging, err := filepath.Abs(stagingDir)
+	if err != nil {
+		return err
+	}
 	templateDir, err := os.MkdirTemp("", "ai-repo-sanitize-template-*")
 	if err != nil {
 		return fmt.Errorf("create staging template: %w", err)
 	}
 	defer os.RemoveAll(templateDir)
-	cmd := exec.Command("git", "-c", "core.hooksPath="+os.DevNull, "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--template="+templateDir, "--", sourceDir, stagingDir)
+	cmd := exec.Command("git", "-c", "core.hooksPath="+os.DevNull, "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--template="+templateDir, "--", source, staging)
+	cmd.Dir = templateDir
+	cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git clone staging: %w: %s", err, strings.TrimSpace(string(out)))

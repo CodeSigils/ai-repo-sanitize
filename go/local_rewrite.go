@@ -3,6 +3,9 @@ package sanitize
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 )
 
 // rewriteLocalBranches composes the experimental branch-only staging and local
@@ -25,6 +28,10 @@ func rewriteLocalBranches(sourceDir string) ([]LocalApplyDryRunEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return rewriteLocalBranchesFromSnapshot(sourceDir, before, nil)
+}
+
+func rewriteLocalBranchesFromSnapshot(sourceDir string, before map[string]refInfo, beforeApply func([]LocalApplyDryRunEntry) error) ([]LocalApplyDryRunEntry, error) {
 	staging, err := os.MkdirTemp("", "ai-repo-sanitize-local-rewrite-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp staging dir: %w", err)
@@ -38,8 +45,108 @@ func rewriteLocalBranches(sourceDir string) ([]LocalApplyDryRunEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if beforeApply != nil {
+		if err := beforeApply(plan.Entries); err != nil {
+			return nil, err
+		}
+	}
 	if err := applyStagingRewriteToSourceBranches(sourceDir, staging, results, before); err != nil {
 		return nil, err
 	}
 	return plan.Entries, nil
+}
+
+// rewriteLocalBranchesWithBackup is a local-only disposable-repository experiment.
+// The backup is a separate mirror of the exact source ref snapshot. It does not
+// publish or establish crash/power-loss recovery and is not connected to the CLI.
+func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDryRunEntry, error) {
+	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return nil, err
+	}
+	if err := requireRepo(sourceDir); err != nil {
+		return nil, err
+	}
+	if err := requireCompleteHistory(sourceDir); err != nil {
+		return nil, err
+	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return nil, err
+	}
+	root, err := git(sourceDir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, fmt.Errorf("determine source worktree root: %w", err)
+	}
+	source, err := filepath.EvalSymlinks(strings.TrimSuffix(string(root), "\n"))
+	if err != nil {
+		return nil, fmt.Errorf("resolve source: %w", err)
+	}
+	backup, err := filepath.Abs(backupDir)
+	if err != nil {
+		return nil, err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(backup))
+	if err != nil {
+		return nil, fmt.Errorf("resolve backup parent: %w", err)
+	}
+	backup = filepath.Join(parent, filepath.Base(backup))
+	rel, err := filepath.Rel(source, backup)
+	if err != nil {
+		return nil, err
+	}
+	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+		return nil, fmt.Errorf("backup must be outside source worktree")
+	}
+	for _, path := range []string{backup, backup + ".rewrite-state.json", backup + ".rewrite-state.json.tmp"} {
+		if _, err := os.Lstat(path); err == nil {
+			return nil, fmt.Errorf("backup or recovery state already exists: %s", path)
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	before, err := refFingerprint(source)
+	if err != nil {
+		return nil, err
+	}
+	scope := classifyRefScope(before)
+	if scope.HasUnsupported {
+		return nil, fmt.Errorf("unsupported ref scope for branch-only local rewrite")
+	}
+	if len(scope.Branches) == 0 {
+		return nil, fmt.Errorf("no local branch refs found")
+	}
+	template, err := os.MkdirTemp("", "ai-repo-sanitize-backup-template-*")
+	if err != nil {
+		return nil, fmt.Errorf("create backup template: %w", err)
+	}
+	defer os.RemoveAll(template)
+	cmd := exec.Command("git", "-c", "core.hooksPath="+os.DevNull, "clone", "--mirror", "--no-hardlinks", "--template="+template, "--", source, backup)
+	cmd.Dir = template
+	cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("clone local backup (inspect destination before retry): %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil {
+		return nil, fmt.Errorf("inspect backup refs: %w", err)
+	}
+	currentRefs, err := refFingerprint(source)
+	if err != nil {
+		return nil, err
+	}
+	if !sameRefFingerprint(before, backupRefs) || !sameRefFingerprint(before, currentRefs) {
+		return nil, fmt.Errorf("source or backup refs changed during backup; refusing rewrite")
+	}
+	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": source}); err != nil {
+		return nil, err
+	}
+	entries, err := rewriteLocalBranchesFromSnapshot(source, before, func(entries []LocalApplyDryRunEntry) error {
+		return writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "entries": entries})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("local rewrite failed; inspect backup, worktree and refs before retrying: %w", err)
+	}
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "entries": entries}); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }

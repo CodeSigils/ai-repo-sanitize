@@ -684,6 +684,20 @@ graphs from this local path and the Python rewrite: messages, ordered parents,
 trees, and other commit headers. It requires the Python oracle and git-filter-repo
 and skips if either executable is unavailable; a Python rewrite failure is fatal.
 One fixture does not establish parity for all object or ref shapes.
+The internal disposable-only `rewriteLocalBranchesWithBackup` variant creates a
+local mirror outside the source worktree, compares its ref snapshot with the
+source before apply, and writes `backup-ready`, `local-apply-started` (including
+planned ref updates), and `completed` recovery markers. It refuses existing
+backup or marker paths. A disposable failure-injection test observes an applied
+transaction whose client reports failure: the backup retains the original refs,
+the marker retains the plan, and the error requires inspection before retry.
+Another fixture obstructs the plan marker and confirms that source and backup
+refs stay unchanged with `backup-ready` retained. Backup and staging clone
+commands restrict transport to local files and ignore global and system Git
+configuration; a fixture tests a global URL rewrite. This does not establish
+isolation against all Git configuration, environment, or filesystem races.
+These markers do not prove crash or power-loss durability, complete backup object
+integrity, or any remote/publish behavior. This path remains non-wired.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the
