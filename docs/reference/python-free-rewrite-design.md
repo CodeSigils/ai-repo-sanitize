@@ -671,6 +671,12 @@ ref transaction. Failure injection covers edits during planning, verification,
 and object transfer. A refusal after object transfer can leave unreachable
 objects but does not update refs. These observations do not lock the worktree
 against concurrent changes after the final check.
+The experimental preflight and local rewrite also bind the attached `HEAD`
+branch to the captured ref snapshot, reject detached or unborn `HEAD`, and
+check source and backup `HEAD` across planning and apply. A post-transaction
+`HEAD` change is reported as an uncertain local outcome; fixtures exercise
+switches during backup, planning, and after the ref transaction. These checks
+do not lock `HEAD` against changes after the final observation.
 `rewriteLocalBranches` composes snapshot, isolated staging, dry-run verification,
 and guarded local apply for disposable repositories only. It has no backup,
 publication, or crash-recovery orchestration and is not exposed by the CLI.
@@ -711,6 +717,8 @@ it also reports whether Git sees worktree changes. Fixtures cover these states,
 invalid markers, and worktree mismatch without changing refs or markers. The
 observations are not atomic, do not inspect remote state, and do not authorize an
 automatic retry or restore.
+The local report also distinguishes a matching, changed, or detached source
+`HEAD` relative to the recorded backup snapshot.
 The separate internal `inspectLocalPublishRecovery` helper additionally requires
 an explicitly named local bare remote matching the recorded publish target and
 classifies its branch refs against the recorded lease plan. Disposable fixtures
@@ -753,6 +761,75 @@ freezing, concurrent writers beyond tested CAS cases, or cutover safety.
 - **Recovery:** on any failure before source mutation, no source refs changed. After source mutation/push ambiguity, record snapshot, planned map, staging result, and remote state for manual recovery; do not auto-retry.
 - **Unsupported:** signed/mergetag/unknown headers, replacement refs, alternates/partial clone/worktree, unsupported ref scopes, encoding/extra-header policies not proven.
 
+## Python-free rewrite implementation resolution (2026-12-17, recorded; not cutover approval)
+
+This section resolves implementation-facing gaps for the experimental Python-free
+rewrite path. It does **not** approve cutover, CLI wiring, or real-remote publish.
+
+### Ref scope
+
+- First Python-free canonical-replacement candidate scope is **local branches only**
+  (`refs/heads/*`) with attached-`HEAD` binding to the same captured snapshot.
+- Tags, remote-tracking refs, notes, `refs/replace/*`, custom refs, symbolic refs
+  (other than normal attached HEAD handling), unborn/detached HEAD, and any
+  unsupported/unknown ref namespace are **fail closed** for this path until
+  separately specified and fixture-proven.
+- This is intentionally narrower than the current Python/filter-repo path, which
+  enumerates all refs from `refFingerprint` and passes them to git-filter-repo.
+  Cutover therefore remains blocked until all-ref parity is either proven with
+  differential/failure-injection evidence or an explicit narrower-scope contract
+  is reviewed and approved.
+- Snapshot/ref-delta rule remains: capture ref fingerprint before planning; refuse
+  unexpected ref-scope drift before mutation; never silently overwrite/publish an
+  unknown ref delta.
+
+### Worktree consistency
+
+- Rewrite planning/apply requires a clean worktree (staged, unstaged, untracked
+  changes observed by Git are refused; ignored files remain outside this check).
+- HEAD must be attached and resolvable to a local branch tip included in the
+  captured snapshot; unborn/detached HEAD is refused.
+- Preflight/planning rechecks snapshot/HEAD/worktree; apply rechecks before the ref
+  transaction. These are observations, not locks: concurrent changes after the final
+  check remain a risk and must fail closed when detected.
+- After a local ref transaction rewrites branch tips, the working tree/index may be
+  stale relative to rewritten history. The experimental path must not auto-reset or
+  auto-checkout; it must report the outcome and require operator inspection/reconcile.
+  (Canonical Python in-place filter-repo behavior is similar in effect; Python-free
+  path must make this explicit.)
+
+### Recovery
+
+- No automated restore/recovery CLI exists. Backup mirror + recovery marker + recorded
+  rewrite map/lease plan remain required evidence for backup/publish experiments.
+- Before source mutation: failure must leave source refs unchanged (or be reported as
+  uncertain only when mutation may have started).
+- Local ref transaction uses expected-old-value CAS for all snapshot branches
+  (including unchanged branches) and is atomic for the known ref set only; it cannot
+  freeze new-ref creation. Any transaction/verification failure after mutation is
+  reported as **uncertain outcome** requiring inspection before retry.
+- Ambiguous publish/push outcome is always uncertain: no automatic retry of side effects.
+  Operator compares recorded snapshot/marker/lease plan with source, backup, and remote
+  refs before any manual action.
+- Recovery markers remain local evidence, not authenticated proof.
+
+### Publish binding
+
+- Publish remains a separate, experimental local-bare-repo disposable-repository path
+  (`publishLocalLeasePlan`) with explicit observed-remote snapshot input and lease plan;
+  not CLI-wired, not real-remote proven.
+- Preconditions: completed backup/recovery state matching source snapshot, independent
+  backup+remote object stores (no alternates/partial/shared objects), clean worktree,
+  no local URL rewrites, matching HEAD/refs/lease plan, graph verification, and recorded
+  plan/report before side effects.
+- Push binding: atomic push with explicit `--force-with-lease=<ref>:<expected_remote_oid>`
+  per ref (expected OID comes from verified observed snapshot = local pre-rewrite old tip);
+  no force-push without lease; unchanged refs unsupported by this experiment (fail closed).
+- Post-push verification failures / marker-write failures / lost client results are
+  uncertain outcomes requiring inspection; preserve markers and do not auto-retry.
+- Real-remote/network behavior, process interruption/power-loss durability, namespace
+  creation races, and general ref coverage remain unproven until separately evidenced.
+
 ## Publish command contract / evidence gates (not implemented)
 
 This section defines required evidence gates for any future publish command. It is
@@ -785,6 +862,10 @@ the atomic push to fail without advancing the other branch. This does not prove
 equivalent behavior for hosted remotes, other Git versions, or other race timings.
 The local source, backup, and remote must have independent object directories;
 backup and remote alternates and partial-clone configurations are refused.
+The publisher checks the recorded source and backup `HEAD` before and after the
+push. If source or backup state changes after the push, it retains the
+`publish-started` marker and requires inspection; disposable fixtures cover
+these outcomes. This remains an observation, not a lock.
 
 Any future publish command must remain separate from rewrite planning/apply and
 must refuse to run unless all gates below are satisfied with recorded evidence:
