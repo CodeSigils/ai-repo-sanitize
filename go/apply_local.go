@@ -311,6 +311,20 @@ type LocalPublishLeaseDryRun struct {
 	LeasePlan   PublishLeasePlan `json:"lease_plan"`
 }
 
+// FormatLocalPublishLeaseDryRun renders a deterministic human-readable report
+// for a local publish-lease dry-run. It is evidence/output formatting only:
+// no network access, no push/fetch, no ref/object mutation.
+func FormatLocalPublishLeaseDryRun(r LocalPublishLeaseDryRun) string {
+	var b strings.Builder
+	b.WriteString("publish lease dry-run (NO PUSH; no network; no mutation)\n")
+	fmt.Fprintf(&b, "local_dry_run_entries=%d\n", len(r.LocalDryRun.Entries))
+	fmt.Fprintf(&b, "lease_entries=%d\n", len(r.LeasePlan.Entries))
+	for _, e := range r.LeasePlan.Entries {
+		fmt.Fprintf(&b, "ref=%s expected_remote_old_tip=%s new_tip=%s status=%s\n", e.Ref, e.ExpectedRemoteOID, e.NewTip, e.Status)
+	}
+	return b.String()
+}
+
 // PlanLocalPublishLeaseDryRun composes a local rewrite dry-run (sourceDir) with
 // a publish-lease dry-run against a local observed-ref snapshot directory
 // (observedRemoteDir, e.g. a local bare repo snapshot). It performs no network

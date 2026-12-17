@@ -701,6 +701,8 @@ must refuse to run unless all gates below are satisfied with recorded evidence:
   remote snapshot (local path/snapshot evidence in prototype terms; no implicit
   network fetch inside the plan). The command must print/report the exact ref
   lease plan (`ref`, expected remote OID, new tip, status) before any side effect.
+  `FormatLocalPublishLeaseDryRun` provides deterministic NO-PUSH/no-network/
+  no-mutation text rendering of that lease-plan shape (library-only, non-wired).
 - **Preconditions:** clean preflight dry-run (`PreflightLocalBranchRewriteDryRun`
   or equivalent) succeeds for the same snapshot; local apply dry-run and
   publish-lease plan (`PlanPublishLease` / `PlanLocalPublishLeaseDryRun`) both

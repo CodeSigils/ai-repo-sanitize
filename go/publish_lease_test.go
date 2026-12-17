@@ -277,3 +277,28 @@ func TestPlanLocalPublishLeaseDryRunFailsClosedOnObservedDrift(t *testing.T) {
 		t.Fatalf("expected lease mismatch, got %v", err)
 	}
 }
+
+func TestFormatLocalPublishLeaseDryRun(t *testing.T) {
+	report := LocalPublishLeaseDryRun{
+		LocalDryRun: LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{
+			{Ref: "refs/heads/main", OldTip: "old1", NewTip: "new1", Status: "changed"},
+			{Ref: "refs/heads/dev", OldTip: "old2", NewTip: "old2", Status: "unchanged"},
+		}},
+		LeasePlan: PublishLeasePlan{Entries: []PublishLeaseEntry{
+			{Ref: "refs/heads/dev", ExpectedRemoteOID: "old2", NewTip: "old2", Status: "unchanged"},
+			{Ref: "refs/heads/main", ExpectedRemoteOID: "old1", NewTip: "new1", Status: "changed"},
+		}},
+	}
+	got := FormatLocalPublishLeaseDryRun(report)
+	want := "publish lease dry-run (NO PUSH; no network; no mutation)\n" +
+		"local_dry_run_entries=2\n" +
+		"lease_entries=2\n" +
+		"ref=refs/heads/dev expected_remote_old_tip=old2 new_tip=old2 status=unchanged\n" +
+		"ref=refs/heads/main expected_remote_old_tip=old1 new_tip=new1 status=changed\n"
+	if got != want {
+		t.Fatalf("unexpected format:\n%s", got)
+	}
+	if !strings.Contains(got, "NO PUSH") {
+		t.Fatalf("missing NO PUSH marker: %q", got)
+	}
+}
