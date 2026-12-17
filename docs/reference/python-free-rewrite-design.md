@@ -699,6 +699,9 @@ isolation against all Git configuration, environment, or filesystem races.
 Before recording `backup-ready`, the prototype also runs Git's full object
 integrity check on the mirror. A fixture removes the backed-up tip object after
 clone and verifies refusal before source-ref mutation or marker creation.
+A separate local-backup rewrite fixture succeeds with Git as the only executable
+on PATH, with Python and git-filter-repo absent from PATH; this does not prove
+the supported command, publish path, or packaging is Python-free.
 These markers do not prove crash or power-loss durability, complete backup object
 integrity, or any remote/publish behavior. This path remains non-wired.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease

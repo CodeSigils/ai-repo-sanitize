@@ -229,6 +229,50 @@ func TestLocalRewriteWithBackupPreservesOriginalRefs(t *testing.T) {
 	}
 }
 
+func TestLocalRewriteWithBackupWithoutPython(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a Unix executable symlink")
+	}
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(realGit, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, command := range []string{"python", "python3", "git-filter-repo"} {
+		if _, err := exec.LookPath(command); err == nil {
+			t.Fatalf("unexpected executable %s on PATH", command)
+		}
+	}
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	entries, err := rewriteLocalBranchesWithBackup(src, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].OldTip != before["refs/heads/master"].oid || entries[0].OldTip == entries[0].NewTip {
+		t.Fatalf("unexpected rewrite plan: %+v", entries)
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil || !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup refs differ: %v", err)
+	}
+	if got := runGit(t, src, "rev-parse", "refs/heads/master"); got != entries[0].NewTip {
+		t.Fatalf("rewritten tip %s, want %s", got, entries[0].NewTip)
+	}
+}
+
 func TestLocalRewriteWithBackupRejectsExistingRecoveryState(t *testing.T) {
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")
