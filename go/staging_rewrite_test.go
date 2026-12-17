@@ -26,9 +26,28 @@ func pythonStripAttributionOracle(t *testing.T, message []byte) []byte {
 	cmd.Env = append(os.Environ(), "PYTHONPATH="+srcPath)
 	out, err := cmd.Output()
 	if err != nil {
-		t.Skipf("python oracle prerequisite unavailable (%s): %v", python, err)
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("python oracle failed (%s): %v: %s", python, err, exitErr.Stderr)
+		}
+		t.Fatalf("python oracle unavailable (%s): %v", python, err)
 	}
 	return out
+}
+
+func TestPythonOracleFailureIsNotSkipped(t *testing.T) {
+	if os.Getenv("SANITIZE_TEST_FAILING_ORACLE") == "1" {
+		pythonStripAttributionOracle(t, []byte("message"))
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPythonOracleFailureIsNotSkipped$")
+	cmd.Env = append(os.Environ(), "SANITIZE_TEST_FAILING_ORACLE=1", "PYTHONHOME="+filepath.Join(t.TempDir(), "missing"))
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("broken oracle unexpectedly passed or skipped: %s", out)
+	}
+	if !bytes.Contains(out, []byte("python oracle failed")) {
+		t.Fatalf("missing oracle failure diagnostic: %s", out)
+	}
 }
 
 func TestRewriteBranchInStagingCloneRewritesHistoryIsolated(t *testing.T) {
