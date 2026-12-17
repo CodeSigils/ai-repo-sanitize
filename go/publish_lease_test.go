@@ -6,14 +6,18 @@ import (
 	"testing"
 )
 
+const oldMain = "1111111111111111111111111111111111111111"
+const newMain = "2222222222222222222222222222222222222222"
+const sameDev = "3333333333333333333333333333333333333333"
+
 func TestPlanPublishLeaseMatch(t *testing.T) {
 	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{
-		{Ref: "refs/heads/main", OldTip: "oldmain", NewTip: "newmain", Status: "changed"},
-		{Ref: "refs/heads/dev", OldTip: "samedev", NewTip: "samedev", Status: "unchanged"},
+		{Ref: "refs/heads/main", OldTip: oldMain, NewTip: newMain, Status: "changed"},
+		{Ref: "refs/heads/dev", OldTip: sameDev, NewTip: sameDev, Status: "unchanged"},
 	}}
 	obs := map[string]ObservedRemoteRef{
-		"refs/heads/main": {OID: "oldmain"},
-		"refs/heads/dev":  {OID: "samedev"},
+		"refs/heads/main": {OID: oldMain},
+		"refs/heads/dev":  {OID: sameDev},
 	}
 	plan, err := PlanPublishLease(dryRun, obs)
 	if err != nil {
@@ -23,24 +27,24 @@ func TestPlanPublishLeaseMatch(t *testing.T) {
 		t.Fatalf("entries=%d", len(plan.Entries))
 	}
 	// sorted by ref
-	if plan.Entries[0].Ref != "refs/heads/dev" || plan.Entries[0].ExpectedRemoteOID != "samedev" || plan.Entries[0].NewTip != "samedev" || plan.Entries[0].Status != "unchanged" {
+	if plan.Entries[0].Ref != "refs/heads/dev" || plan.Entries[0].ExpectedRemoteOID != sameDev || plan.Entries[0].NewTip != sameDev || plan.Entries[0].Status != "unchanged" {
 		t.Fatalf("entry0=%+v", plan.Entries[0])
 	}
-	if plan.Entries[1].Ref != "refs/heads/main" || plan.Entries[1].ExpectedRemoteOID != "oldmain" || plan.Entries[1].NewTip != "newmain" || plan.Entries[1].Status != "changed" {
+	if plan.Entries[1].Ref != "refs/heads/main" || plan.Entries[1].ExpectedRemoteOID != oldMain || plan.Entries[1].NewTip != newMain || plan.Entries[1].Status != "changed" {
 		t.Fatalf("entry1=%+v", plan.Entries[1])
 	}
 }
 
 func TestPlanPublishLeaseFailsClosedOnMismatch(t *testing.T) {
-	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: "oldmain", NewTip: "newmain", Status: "changed"}}}
-	_, err := PlanPublishLease(dryRun, map[string]ObservedRemoteRef{"refs/heads/main": {OID: "moved"}})
+	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: oldMain, NewTip: newMain, Status: "changed"}}}
+	_, err := PlanPublishLease(dryRun, map[string]ObservedRemoteRef{"refs/heads/main": {OID: sameDev}})
 	if err == nil || !strings.Contains(err.Error(), "mismatch") {
 		t.Fatalf("err=%v", err)
 	}
 }
 
 func TestPlanPublishLeaseFailsClosedOnMissingRemote(t *testing.T) {
-	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: "oldmain", NewTip: "newmain", Status: "changed"}}}
+	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: oldMain, NewTip: newMain, Status: "changed"}}}
 	_, err := PlanPublishLease(dryRun, map[string]ObservedRemoteRef{})
 	if err == nil || !strings.Contains(err.Error(), "missing observed remote ref") {
 		t.Fatalf("err=%v", err)
@@ -48,10 +52,10 @@ func TestPlanPublishLeaseFailsClosedOnMissingRemote(t *testing.T) {
 }
 
 func TestPlanPublishLeaseFailsClosedOnExtraRemote(t *testing.T) {
-	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: "oldmain", NewTip: "newmain", Status: "changed"}}}
+	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: oldMain, NewTip: newMain, Status: "changed"}}}
 	obs := map[string]ObservedRemoteRef{
-		"refs/heads/main":  {OID: "oldmain"},
-		"refs/heads/extra": {OID: "x"},
+		"refs/heads/main":  {OID: oldMain},
+		"refs/heads/extra": {OID: sameDev},
 	}
 	_, err := PlanPublishLease(dryRun, obs)
 	if err == nil || !strings.Contains(err.Error(), "unexpected observed remote ref") {
@@ -60,8 +64,8 @@ func TestPlanPublishLeaseFailsClosedOnExtraRemote(t *testing.T) {
 }
 
 func TestPlanPublishLeaseFailsClosedOnSymbolicRemote(t *testing.T) {
-	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: "oldmain", NewTip: "newmain", Status: "changed"}}}
-	_, err := PlanPublishLease(dryRun, map[string]ObservedRemoteRef{"refs/heads/main": {OID: "oldmain", Symref: "refs/heads/other"}})
+	dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: oldMain, NewTip: newMain, Status: "changed"}}}
+	_, err := PlanPublishLease(dryRun, map[string]ObservedRemoteRef{"refs/heads/main": {OID: oldMain, Symref: "refs/heads/other"}})
 	if err == nil || !strings.Contains(err.Error(), "symbolic") {
 		t.Fatalf("err=%v", err)
 	}
@@ -75,9 +79,27 @@ func TestPlanPublishLeaseFailsClosedOnEmpty(t *testing.T) {
 }
 
 func TestPlanPublishLeaseFailsClosedOnBadEntry(t *testing.T) {
-	_, err := PlanPublishLease(LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: "oldmain", NewTip: "oldmain", Status: "changed"}}}, map[string]ObservedRemoteRef{"refs/heads/main": {OID: "oldmain"}})
+	_, err := PlanPublishLease(LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: "refs/heads/main", OldTip: oldMain, NewTip: oldMain, Status: "changed"}}}, map[string]ObservedRemoteRef{"refs/heads/main": {OID: oldMain}})
 	if err == nil || !strings.Contains(err.Error(), "identical tips") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestPlanPublishLeaseRejectsInvalidIdentifiers(t *testing.T) {
+	for _, tc := range []struct{ ref, old, new, observed string }{
+		{"refs/heads/", oldMain, newMain, oldMain},
+		{"refs/heads/a..b", oldMain, newMain, oldMain},
+		{"refs/heads/a.lock", oldMain, newMain, oldMain},
+		{"refs/heads/a b", oldMain, newMain, oldMain},
+		{"refs/heads/main", "oldmain", newMain, "oldmain"},
+		{"refs/heads/main", oldMain, "newmain", oldMain},
+		{"refs/heads/main", oldMain, newMain, "oldmain"},
+		{"refs/heads/main", strings.Repeat("0", 40), newMain, strings.Repeat("0", 40)},
+	} {
+		dryRun := LocalApplyDryRun{Entries: []LocalApplyDryRunEntry{{Ref: tc.ref, OldTip: tc.old, NewTip: tc.new, Status: "changed"}}}
+		if _, err := PlanPublishLease(dryRun, map[string]ObservedRemoteRef{tc.ref: {OID: tc.observed}}); err == nil {
+			t.Errorf("accepted invalid identifiers: %+v", tc)
+		}
 	}
 }
 

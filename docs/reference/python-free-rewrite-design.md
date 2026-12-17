@@ -655,6 +655,11 @@ non-wired) expose the exact snapshot-bound CAS plan as per-ref `ref/old_tip/new_
 entries (including unchanged refs) with no ref/object mutation and no publish/push/lease
 action; disposable tests prove exact scope, unchanged-ref inclusion, drift/incomplete-scope
 fail-closed, and no source-ref mutation.
+The apply planner rechecks the full ref fingerprint after branch verification;
+even an all-unchanged apply runs the expected-old-value transaction and post-check.
+Disposable failure-injection tests cover a ref created during verification and an
+unchanged branch moved immediately before the transaction. These checks do not
+freeze the ref namespace or prevent drift after the final observation.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the
@@ -662,6 +667,8 @@ observed set matches the dry-run ref set exactly, each observed ref is a non-sym
 and each observed OID equals the local pre-rewrite old tip (expected lease); unchanged refs
 are lease-checked too. Missing/mismatched/extra/symbolic remote refs fail closed; the "new
 branch" (missing remote) case is not supported by this prototype and fails closed.
+Lease inputs require valid branch ref names and nonzero full-length lowercase SHA-1
+object IDs; SHA-256 is not supported by the current rewrite prototype.
 Disposable tests prove match, mismatch, missing, extra, symbolic, and bad-entry cases. Additional disposable local-bare-repo snapshot tests (no network; local `git fetch`/ref snapshot only) prove real git ref-state shape compatibility and fail-closed mismatch when the observed remote snapshot drifts. `ObserveLocalBranchRefs(dir)` is an exported read-only local-repo ref-snapshot helper (no network fetch/push, no mutation) for constructing the observed map from a local/bare snapshot path. `PlanLocalPublishLeaseDryRun(sourceDir, observedRemoteDir)` is an exported read-only composition (no network fetch/push, no ref/object mutation): it computes the local rewrite dry-run from `sourceDir` and compares it against local branch refs observed from `observedRemoteDir` (e.g. a local bare-repo snapshot path) via `PlanPublishLease`. Disposable local-bare-repo tests (no network) prove match and fail-closed lease-mismatch/drift behavior while source refs remain unchanged. Experimental, non-wired; no publish/cutover.
 The staging clone avoids checkout and inherited templates, disables hooks on
 staging ref updates, and refuses selected repository-routing/config-injection

@@ -69,6 +69,13 @@ func planStagingBranchApply(sourceDir, stagingDir string, results []StagingRewri
 			return localApplyPlan{}, fmt.Errorf("verify before apply (%s): %w", res.Branch, err)
 		}
 	}
+	afterRefs, err = refFingerprint(sourceDir)
+	if err != nil {
+		return localApplyPlan{}, err
+	}
+	if !sameRefFingerprint(beforeRefs, afterRefs) {
+		return localApplyPlan{}, fmt.Errorf("source refs changed during apply verification (snapshot mismatch)")
+	}
 
 	updates := make([]refUpdate, 0, len(scope.Branches))
 	for _, ref := range scope.Branches {
@@ -100,22 +107,10 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 		return err
 	}
 	updates := plan.Updates
-	needsObjectTransfer := false
 	byRef := map[string]StagingRewriteResult{}
 	for _, res := range results {
 		byRef["refs/heads/"+strings.TrimSpace(res.Branch)] = res
 	}
-	for _, ref := range updates {
-		res := byRef[ref.Ref]
-		if res.NewTip != res.OldTip {
-			needsObjectTransfer = true
-			break
-		}
-	}
-	if !needsObjectTransfer {
-		return nil
-	}
-
 	// Transfer needed rewritten objects into source object store before ref
 	// transaction. This mutates object storage but not refs; if it fails, refs
 	// remain unchanged.
@@ -357,15 +352,18 @@ func PlanPublishLease(dryRun LocalApplyDryRun, observedRemote map[string]Observe
 	seen := map[string]bool{}
 	entries := make([]PublishLeaseEntry, 0, len(dryRun.Entries))
 	for _, e := range dryRun.Entries {
-		ref := strings.TrimSpace(e.Ref)
+		ref := e.Ref
 		if ref == "" {
 			return PublishLeasePlan{}, fmt.Errorf("publish lease: dry-run entry has empty ref")
 		}
-		if !strings.HasPrefix(ref, "refs/heads/") {
+		if !validBranchRef(ref) {
 			return PublishLeasePlan{}, fmt.Errorf("publish lease: unsupported ref %q", ref)
 		}
 		if strings.TrimSpace(e.OldTip) == "" || strings.TrimSpace(e.NewTip) == "" {
 			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing tip for %s", ref)
+		}
+		if !validLeaseOID(e.OldTip) || !validLeaseOID(e.NewTip) {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: invalid SHA-1 tip for %s", ref)
 		}
 		if e.Status != "changed" && e.Status != "unchanged" {
 			return PublishLeasePlan{}, fmt.Errorf("publish lease: invalid status %q for %s", e.Status, ref)
@@ -390,6 +388,9 @@ func PlanPublishLease(dryRun LocalApplyDryRun, observedRemote map[string]Observe
 		if strings.TrimSpace(obs.OID) == "" {
 			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing observed remote oid for %s", ref)
 		}
+		if !validLeaseOID(obs.OID) {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: invalid observed SHA-1 oid for %s", ref)
+		}
 		if obs.OID != e.OldTip {
 			return PublishLeasePlan{}, fmt.Errorf("publish lease mismatch for %s: expected remote old tip %s, observed %s", ref, e.OldTip, obs.OID)
 		}
@@ -402,6 +403,27 @@ func PlanPublishLease(dryRun LocalApplyDryRun, observedRemote map[string]Observe
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Ref < entries[j].Ref })
 	return PublishLeasePlan{Entries: entries}, nil
+}
+
+func validLeaseOID(oid string) bool {
+	return len(oid) == 40 && isHexOID([]byte(oid)) && strings.Trim(oid, "0") != ""
+}
+
+func validBranchRef(ref string) bool {
+	if !strings.HasPrefix(ref, "refs/heads/") || strings.HasSuffix(ref, ".") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") {
+		return false
+	}
+	for _, c := range ref {
+		if c <= ' ' || c == 0x7f || strings.ContainsRune("~^:?*[\\", c) {
+			return false
+		}
+	}
+	for _, part := range strings.Split(ref, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 // PreflightLocalBranchRewrite is a read-only end-to-end preflight: it captures a
