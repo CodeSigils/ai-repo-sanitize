@@ -137,6 +137,17 @@ func requireCompleteHistory(dir string) error {
 	}
 }
 
+func requireCleanWorktree(dir string) error {
+	status, err := git(dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	if err != nil {
+		return fmt.Errorf("check working tree: %w", err)
+	}
+	if len(status) != 0 {
+		return fmt.Errorf("cannot rewrite with staged, unstaged, or untracked changes; preserve them outside the work tree first")
+	}
+	return nil
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {

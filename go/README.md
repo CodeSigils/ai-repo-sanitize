@@ -7,8 +7,9 @@ binary supports `check`, `preview`, `scope` (read-only ref/candidate report),
 `preflight` (experimental local-branch rewrite preflight), and `rewrite`; rewriting still invokes
 `git-filter-repo`, whose message callback requires Python.
 
-The experimental preflight uses a disposable clone and refuses shallow histories
-and certain Git environment overrides. See its isolation evidence and remaining limits in the
+The experimental preflight uses a disposable clone and refuses shallow histories,
+staged, unstaged or untracked changes, and certain Git environment overrides.
+See its isolation evidence and remaining limits in the
 [rewrite design](../docs/reference/python-free-rewrite-design.md#source-ref-transaction--publish-lease-plan-partially-prototyped-not-wired)
 before using it.
 

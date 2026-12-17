@@ -128,12 +128,8 @@ func Rewrite(p Plan) (Report, error) {
 	if err := requireCompleteHistory(work); err != nil {
 		return r, err
 	}
-	status, err := git(work, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
-	if err != nil {
-		return r, fmt.Errorf("check working tree: %w", err)
-	}
-	if len(status) != 0 {
-		return r, fmt.Errorf("cannot rewrite with staged, unstaged, or untracked changes; preserve them outside the work tree first")
+	if err := requireCleanWorktree(work); err != nil {
+		return r, err
 	}
 	if p.Push && p.Remote == "" {
 		return r, fmt.Errorf("--push requires --remote-url")

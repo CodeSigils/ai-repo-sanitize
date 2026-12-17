@@ -778,6 +778,65 @@ func TestPreflightRejectsShallowHistory(t *testing.T) {
 	}
 }
 
+func TestPreflightAndApplyRejectDirtyWorktree(t *testing.T) {
+	for _, kind := range []string{"untracked", "unstaged", "staged"} {
+		t.Run(kind, func(t *testing.T) {
+			src := t.TempDir()
+			runGit(t, src, "init", "-q", "--initial-branch", "master")
+			runGit(t, src, "config", "user.name", "Test")
+			runGit(t, src, "config", "user.email", "t@example.com")
+			tracked := filepath.Join(src, "tracked")
+			if err := os.WriteFile(tracked, []byte("original\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, src, "add", "tracked")
+			runGit(t, src, "commit", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+			before, err := refFingerprint(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			staging := filepath.Join(t.TempDir(), "staging")
+			results, err := rewriteAllBranchesInStagingClone(src, staging)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := tracked
+			if kind == "untracked" {
+				path = filepath.Join(src, "untracked")
+			}
+			if err := os.WriteFile(path, []byte("modified\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "staged" {
+				runGit(t, src, "add", "tracked")
+			}
+			status := runGit(t, src, "status", "--porcelain=v1")
+			for _, op := range []struct {
+				name string
+				run  func() error
+			}{
+				{"preflight", func() error { _, err := PreflightLocalBranchRewrite(src); return err }},
+				{"dry-run", func() error { _, err := PreflightLocalBranchRewriteDryRun(src); return err }},
+				{"apply", func() error { return applyStagingRewriteToSourceBranches(src, staging, results, before) }},
+			} {
+				if err := op.run(); err == nil || !strings.Contains(err.Error(), "staged, unstaged, or untracked") {
+					t.Errorf("%s: expected dirty refusal, got %v", op.name, err)
+				}
+			}
+			after, err := refFingerprint(src)
+			if err != nil || !sameRefFingerprint(before, after) {
+				t.Fatalf("refs changed: %v", err)
+			}
+			if got := runGit(t, src, "status", "--porcelain=v1"); got != status {
+				t.Fatalf("worktree status changed: %q -> %q", status, got)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "modified\n" {
+				t.Fatalf("file changed: %q, %v", data, err)
+			}
+		})
+	}
+}
+
 func TestPreflightLocalBranchRewriteFailsClosedOnUnsupportedTag(t *testing.T) {
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")

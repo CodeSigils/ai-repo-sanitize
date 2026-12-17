@@ -102,6 +102,9 @@ func planStagingBranchApply(sourceDir, stagingDir string, results []StagingRewri
 //   - on transaction/post-apply verification failure, refs may already have changed;
 //     callers must not retry blindly without inspection
 func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) error {
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return err
+	}
 	plan, err := planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
 	if err != nil {
 		return err
@@ -434,6 +437,9 @@ func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) 
 	if err := requireIsolatedStagingEnvironment(); err != nil {
 		return LocalApplyPreflight{}, err
 	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return LocalApplyPreflight{}, err
+	}
 	before, err := refFingerprint(sourceDir)
 	if err != nil {
 		return LocalApplyPreflight{}, err
@@ -457,6 +463,9 @@ func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) 
 // lease action. Temporary staging data is removed on return. Experimental, non-wired.
 func PreflightLocalBranchRewriteDryRun(sourceDir string) (LocalApplyDryRun, error) {
 	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return LocalApplyDryRun{}, err
+	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
 		return LocalApplyDryRun{}, err
 	}
 	before, err := refFingerprint(sourceDir)
