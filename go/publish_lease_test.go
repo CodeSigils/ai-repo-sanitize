@@ -206,3 +206,74 @@ func TestObserveLocalBranchRefsReadsLocalSnapshotOnly(t *testing.T) {
 		t.Fatalf("tag should be ignored: %+v", obs["refs/tags/v1"])
 	}
 }
+
+func TestPlanLocalPublishLeaseDryRunMatchesLocalBareSnapshot(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "feature")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "main")
+
+	remote := t.TempDir()
+	runGit(t, remote, "init", "--bare", "-q")
+	runGit(t, src, "push", "-q", remote, "refs/heads/master:refs/heads/master", "refs/heads/feature:refs/heads/feature")
+	beforeMaster := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master"))
+	beforeFeature := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/feature"))
+
+	plan, err := PlanLocalPublishLeaseDryRun(src, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.LocalDryRun.Entries) != 2 || len(plan.LeasePlan.Entries) != 2 {
+		t.Fatalf("entries=%d/%d", len(plan.LocalDryRun.Entries), len(plan.LeasePlan.Entries))
+	}
+	observed, err := ObserveLocalBranchRefs(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range plan.LeasePlan.Entries {
+		obs, ok := observed[e.Ref]
+		if !ok {
+			t.Fatalf("missing observed ref %s", e.Ref)
+		}
+		if e.ExpectedRemoteOID != obs.OID {
+			t.Fatalf("lease expected %s got %s for %s", e.ExpectedRemoteOID, obs.OID, e.Ref)
+		}
+	}
+	if got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/master")); got != beforeMaster {
+		t.Fatalf("master ref mutated: before=%s after=%s", beforeMaster, got)
+	}
+	if got := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/heads/feature")); got != beforeFeature {
+		t.Fatalf("feature ref mutated: before=%s after=%s", beforeFeature, got)
+	}
+}
+
+func TestPlanLocalPublishLeaseDryRunFailsClosedOnObservedDrift(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+
+	remote := t.TempDir()
+	runGit(t, remote, "init", "--bare", "-q")
+	runGit(t, src, "push", "-q", remote, "refs/heads/master:refs/heads/master")
+
+	// Drift observed remote after "observed" state would have been valid.
+	driftSrc := t.TempDir()
+	runGit(t, driftSrc, "init", "-q", "--initial-branch", "master")
+	runGit(t, driftSrc, "config", "user.name", "Test")
+	runGit(t, driftSrc, "config", "user.email", "t@example.com")
+	runGit(t, driftSrc, "commit", "--allow-empty", "-m", "other")
+	runGit(t, driftSrc, "push", "-q", "-f", remote, "HEAD:refs/heads/master")
+
+	_, err := PlanLocalPublishLeaseDryRun(src, remote)
+	if err == nil || !strings.Contains(err.Error(), "lease mismatch") {
+		t.Fatalf("expected lease mismatch, got %v", err)
+	}
+}

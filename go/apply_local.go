@@ -303,6 +303,34 @@ func ObserveLocalBranchRefs(dir string) (map[string]ObservedRemoteRef, error) {
 	return out, nil
 }
 
+// LocalPublishLeaseDryRun is a read-only composition of a local rewrite dry-run
+// and a publish-lease dry-run against an explicitly observed local snapshot.
+// No network access, no push/fetch, no ref/object mutation.
+type LocalPublishLeaseDryRun struct {
+	LocalDryRun LocalApplyDryRun `json:"local_dry_run"`
+	LeasePlan   PublishLeasePlan `json:"lease_plan"`
+}
+
+// PlanLocalPublishLeaseDryRun composes a local rewrite dry-run (sourceDir) with
+// a publish-lease dry-run against a local observed-ref snapshot directory
+// (observedRemoteDir, e.g. a local bare repo snapshot). It performs no network
+// access, no fetch/push, and no ref/object mutation. Experimental, non-wired.
+func PlanLocalPublishLeaseDryRun(sourceDir, observedRemoteDir string) (LocalPublishLeaseDryRun, error) {
+	dryRun, err := PreflightLocalBranchRewriteDryRun(sourceDir)
+	if err != nil {
+		return LocalPublishLeaseDryRun{}, err
+	}
+	observed, err := ObserveLocalBranchRefs(observedRemoteDir)
+	if err != nil {
+		return LocalPublishLeaseDryRun{}, err
+	}
+	lease, err := PlanPublishLease(dryRun, observed)
+	if err != nil {
+		return LocalPublishLeaseDryRun{}, err
+	}
+	return LocalPublishLeaseDryRun{LocalDryRun: dryRun, LeasePlan: lease}, nil
+}
+
 // PlanPublishLease computes a deterministic publish/lease dry-run plan.
 // It fails closed unless observedRemote contains exactly the same ref set as
 // dryRun (by ref name), every observed ref is a non-symbolic OID, and every
