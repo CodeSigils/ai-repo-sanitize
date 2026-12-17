@@ -398,6 +398,7 @@ func TestPreflightCommandFailsClosedOnBlockedGitEnv(t *testing.T) {
 		{"GIT_CONFIG_PARAMETERS", "'user.name=bad'"},
 		{"GIT_CONFIG_COUNT", "1"},
 		{"GIT_CONFIG_KEY_0", "user.name"},
+		{"GIT_CONFIG_VALUE_0", "bad"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
