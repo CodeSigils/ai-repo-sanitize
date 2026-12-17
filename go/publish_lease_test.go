@@ -79,3 +79,99 @@ func TestPlanPublishLeaseFailsClosedOnBadEntry(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func observedHeadsFromRepo(t *testing.T, dir string) map[string]ObservedRemoteRef {
+	t.Helper()
+	refs, err := refFingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]ObservedRemoteRef{}
+	for name, info := range refs {
+		if !strings.HasPrefix(name, "refs/heads/") {
+			continue
+		}
+		out[name] = ObservedRemoteRef{OID: info.oid, Symref: info.symref}
+	}
+	return out
+}
+
+func TestPlanPublishLeaseMatchesRealLocalBareRepoSnapshot(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "config", "commit.gpgsign", "false")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "feature")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "main\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+
+	// Bare repo is a local observed-remote snapshot (no network, no remote-tracking refs in src).
+	remote := t.TempDir()
+	runGit(t, remote, "init", "--bare", "-q")
+	runGit(t, remote, "fetch", "-q", src, "+refs/heads/*:refs/heads/*")
+
+	dryRun, err := PreflightLocalBranchRewriteDryRun(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed := observedHeadsFromRepo(t, remote)
+	plan, err := PlanPublishLease(dryRun, observed)
+	if err != nil {
+		t.Fatalf("PlanPublishLease: %v", err)
+	}
+	if len(plan.Entries) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(plan.Entries))
+	}
+	for _, e := range plan.Entries {
+		obs, ok := observed[e.Ref]
+		if !ok {
+			t.Fatalf("missing observed ref %s", e.Ref)
+		}
+		if e.ExpectedRemoteOID != obs.OID {
+			t.Fatalf("lease OID mismatch for %s: %s != %s", e.Ref, e.ExpectedRemoteOID, obs.OID)
+		}
+		if e.Status == "changed" && e.NewTip == e.ExpectedRemoteOID {
+			t.Fatalf("changed ref %s has same tip", e.Ref)
+		}
+	}
+}
+
+func TestPlanPublishLeaseFailsClosedOnRealLocalBareRepoDrift(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "config", "commit.gpgsign", "false")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+
+	remote := t.TempDir()
+	runGit(t, remote, "init", "--bare", "-q")
+	runGit(t, remote, "fetch", "-q", src, "+refs/heads/*:refs/heads/*")
+
+	dryRun, err := PreflightLocalBranchRewriteDryRun(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed := observedHeadsFromRepo(t, remote)
+	// Simulate remote drift by advancing the bare repo ref via local fetch (no network).
+	other := t.TempDir()
+	runGit(t, other, "init", "-q", "--initial-branch", "master")
+	runGit(t, other, "config", "user.name", "Test")
+	runGit(t, other, "config", "user.email", "t@example.com")
+	runGit(t, other, "config", "commit.gpgsign", "false")
+	runGit(t, other, "commit", "--allow-empty", "-m", "other")
+	runGit(t, remote, "fetch", "-q", other, "+HEAD:refs/heads/master")
+	drifted := observedHeadsFromRepo(t, remote)
+	stale := map[string]ObservedRemoteRef{"refs/heads/master": {OID: drifted["refs/heads/master"].OID}}
+	if stale["refs/heads/master"].OID == observed["refs/heads/master"].OID {
+		t.Fatal("expected remote drift")
+	}
+	_, err = PlanPublishLease(dryRun, stale)
+	if err == nil || !strings.Contains(err.Error(), "lease mismatch") {
+		t.Fatalf("expected mismatch error, got %v", err)
+	}
+}
