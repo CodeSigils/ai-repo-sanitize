@@ -121,6 +121,9 @@ func planRewriteMap(sourceDir, stagingDir string) ([]RewriteMapEntry, map[string
 	if err := requireRepo(sourceDir); err != nil {
 		return nil, nil, err
 	}
+	if err := requireCompleteHistory(sourceDir); err != nil {
+		return nil, nil, err
+	}
 	if err := requireRepo(stagingDir); err != nil {
 		return nil, nil, err
 	}

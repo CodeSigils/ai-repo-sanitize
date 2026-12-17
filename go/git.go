@@ -122,6 +122,21 @@ func requireSupportedObjectFormat(dir string) error {
 	return nil
 }
 
+func requireCompleteHistory(dir string) error {
+	out, err := git(dir, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return fmt.Errorf("check repository depth: %w", err)
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "true":
+		return fmt.Errorf("cannot rewrite a shallow repository; obtain complete history first")
+	case "false":
+		return nil
+	default:
+		return fmt.Errorf("cannot determine whether repository is shallow")
+	}
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {

@@ -660,6 +660,9 @@ even an all-unchanged apply runs the expected-old-value transaction and post-che
 Disposable failure-injection tests cover a ref created during verification and an
 unchanged branch moved immediately before the transaction. These checks do not
 freeze the ref namespace or prevent drift after the final observation.
+The staging planners also explicitly refuse shallow source repositories; a
+disposable depth-one clone fixture covers the preflight and dry-run paths.
+An unreadable or unexpected depth query is refused rather than treated as complete.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the

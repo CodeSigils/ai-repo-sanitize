@@ -739,6 +739,45 @@ func TestPreflightLocalBranchRewriteIsReadOnly(t *testing.T) {
 	}
 }
 
+func TestPreflightRejectsShallowHistory(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	if err := os.Mkdir(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, source, "init", "-q", "--initial-branch", "master")
+	runGit(t, source, "config", "user.name", "Test")
+	runGit(t, source, "config", "user.email", "t@example.com")
+	runGit(t, source, "commit", "--allow-empty", "-m", "root")
+	shallow := filepath.Join(root, "shallow")
+	runGit(t, root, "clone", "-q", "--depth=1", "file://"+source, shallow)
+	runGit(t, shallow, "remote", "remove", "origin")
+	if got := strings.TrimSpace(runGit(t, shallow, "rev-parse", "--is-shallow-repository")); got != "true" {
+		t.Fatalf("expected shallow fixture, got %q", got)
+	}
+	before, err := refFingerprint(shallow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, preflight := range []struct {
+		name string
+		run  func() error
+	}{
+		{"summary", func() error { _, err := PreflightLocalBranchRewrite(shallow); return err }},
+		{"dry-run", func() error { _, err := PreflightLocalBranchRewriteDryRun(shallow); return err }},
+	} {
+		t.Run(preflight.name, func(t *testing.T) {
+			if err := preflight.run(); err == nil || !strings.Contains(err.Error(), "shallow repository") {
+				t.Fatalf("expected shallow refusal, got %v", err)
+			}
+		})
+	}
+	after, err := refFingerprint(shallow)
+	if err != nil || !sameRefFingerprint(before, after) {
+		t.Fatalf("source refs changed: before=%v after=%v err=%v", before, after, err)
+	}
+}
+
 func TestPreflightLocalBranchRewriteFailsClosedOnUnsupportedTag(t *testing.T) {
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")

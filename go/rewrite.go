@@ -125,16 +125,8 @@ func Rewrite(p Plan) (Report, error) {
 	if err = requireRepo(work); err != nil {
 		return r, err
 	}
-	shallow, err := git(work, "rev-parse", "--is-shallow-repository")
-	if err != nil {
-		return r, fmt.Errorf("check repository depth: %w", err)
-	}
-	switch strings.TrimSpace(string(shallow)) {
-	case "true":
-		return r, fmt.Errorf("cannot rewrite a shallow repository; obtain complete history first")
-	case "false":
-	default:
-		return r, fmt.Errorf("cannot determine whether repository is shallow")
+	if err := requireCompleteHistory(work); err != nil {
+		return r, err
 	}
 	status, err := git(work, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
 	if err != nil {

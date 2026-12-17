@@ -55,6 +55,9 @@ func rewriteBranchInStagingClone(sourceDir, stagingDir, branch string) (StagingR
 	if err := requireRepo(sourceDir); err != nil {
 		return res, err
 	}
+	if err := requireCompleteHistory(sourceDir); err != nil {
+		return res, err
+	}
 	// Read old tip from source using no-replace-objects; fail closed when missing.
 	oldTipOut, err := git(sourceDir, "--no-replace-objects", "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
 	if err != nil {
@@ -107,6 +110,9 @@ func rewriteAllBranchesInStagingClone(sourceDir, stagingDir string) ([]StagingRe
 		return nil, err
 	}
 	if err := requireRepo(sourceDir); err != nil {
+		return nil, err
+	}
+	if err := requireCompleteHistory(sourceDir); err != nil {
 		return nil, err
 	}
 	refs, err := refFingerprint(sourceDir)
