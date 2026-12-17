@@ -1,0 +1,99 @@
+package sanitize
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestInspectLocalRewriteRecoveryClassifiesRefs(t *testing.T) {
+	src, backup, _, root, dryRun, _, observed := multiLocalPublishFixture(t)
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil || report.Phase != "completed" || report.LocalRefs != "rewritten" || report.WorktreeDirty {
+		t.Fatalf("unexpected completed state: %+v, %v", report, err)
+	}
+	canonical, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": canonical, "entries": dryRun.Entries}); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, src, "update-ref", "refs/heads/side", observed["refs/heads/side"].OID)
+	report, err = inspectLocalRewriteRecovery(src, backup)
+	if err != nil || report.LocalRefs != "mixed" {
+		t.Fatalf("expected mixed state: %+v, %v", report, err)
+	}
+	runGit(t, src, "update-ref", "refs/heads/master", observed["refs/heads/master"].OID)
+	report, err = inspectLocalRewriteRecovery(src, backup)
+	if err != nil || report.LocalRefs != "original" {
+		t.Fatalf("expected original state: %+v, %v", report, err)
+	}
+	runGit(t, src, "update-ref", "refs/heads/side", root)
+	file := filepath.Join(src, "untracked")
+	if err := os.WriteFile(file, []byte("preserve"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	beforeRefs, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeMarker, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err = inspectLocalRewriteRecovery(src, backup)
+	if err != nil || report.LocalRefs != "diverged" || !report.WorktreeDirty {
+		t.Fatalf("expected dirty diverged state: %+v, %v", report, err)
+	}
+	afterRefs, err := refFingerprint(src)
+	if err != nil || !sameRefFingerprint(beforeRefs, afterRefs) {
+		t.Fatalf("refs changed: %v", err)
+	}
+	afterMarker, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil || string(beforeMarker) != string(afterMarker) {
+		t.Fatalf("marker changed: %v", err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "preserve" {
+		t.Fatalf("worktree changed: %q, %v", data, err)
+	}
+}
+
+func TestInspectLocalRewriteRecoveryBackupReadyAndInvalidMarker(t *testing.T) {
+	src, backup, _, _, _, _, observed := multiLocalPublishFixture(t)
+	for ref, value := range observed {
+		runGit(t, src, "update-ref", ref, value.OID)
+	}
+	canonical, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": canonical}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil || report.LocalRefs != "matches-backup" {
+		t.Fatalf("expected matching snapshot: %+v, %v", report, err)
+	}
+	if err := os.WriteFile(backup+".rewrite-state.json", []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inspectLocalRewriteRecovery(src, backup); err == nil {
+		t.Fatal("expected invalid marker refusal")
+	}
+}
+
+func TestInspectLocalRewriteRecoveryRejectsWrongWorktree(t *testing.T) {
+	src, backup, _, _, _, _, _ := multiLocalPublishFixture(t)
+	other := t.TempDir()
+	runGit(t, other, "init", "-q", "--initial-branch", "master")
+	runGit(t, other, "config", "user.name", "Test")
+	runGit(t, other, "config", "user.email", "test@example.invalid")
+	runGit(t, other, "commit", "--allow-empty", "-m", "root")
+	if _, err := inspectLocalRewriteRecovery(other, backup); err == nil {
+		t.Fatal("expected worktree mismatch refusal")
+	}
+	if _, err := inspectLocalRewriteRecovery(src, backup); err != nil {
+		t.Fatal(err)
+	}
+}

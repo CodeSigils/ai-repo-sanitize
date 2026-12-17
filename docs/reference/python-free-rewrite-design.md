@@ -704,6 +704,13 @@ on PATH, with Python and git-filter-repo absent from PATH; this does not prove
 the supported command, publish path, or packaging is Python-free.
 These markers do not prove crash or power-loss durability, complete backup object
 integrity, or any remote/publish behavior. This path remains non-wired.
+The internal `inspectLocalRewriteRecovery` helper reads the marker, checks the
+backup and source identity, and classifies observed local refs against the backup
+and recorded plan as matching, original, rewritten, unchanged, mixed, or diverged;
+it also reports whether Git sees worktree changes. Fixtures cover these states,
+invalid markers, and worktree mismatch without changing refs or markers. The
+observations are not atomic, do not inspect remote state, and do not authorize an
+automatic retry or restore.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the
