@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -300,5 +301,87 @@ func TestFormatLocalPublishLeaseDryRun(t *testing.T) {
 	}
 	if !strings.Contains(got, "NO PUSH") {
 		t.Fatalf("missing NO PUSH marker: %q", got)
+	}
+}
+
+func TestLocalPublishLeaseDryRunJSONShape(t *testing.T) {
+	r := LocalPublishLeaseDryRun{
+		LocalDryRun: LocalApplyDryRun{
+			Scope: RefScopeReport{Branches: []string{"refs/heads/main"}},
+			Entries: []LocalApplyDryRunEntry{
+				{Ref: "refs/heads/main", OldTip: "old1", NewTip: "new1", Status: "changed"},
+			},
+		},
+		LeasePlan: PublishLeasePlan{
+			Entries: []PublishLeaseEntry{
+				{Ref: "refs/heads/main", ExpectedRemoteOID: "old1", NewTip: "new1", Status: "changed"},
+			},
+		},
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	// Top-level keys locked.
+	for _, k := range []string{"local_dry_run", "lease_plan"} {
+		if _, ok := got[k]; !ok {
+			t.Fatalf("missing key %q in %s", k, string(b))
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("unexpected top-level keys: %s", string(b))
+	}
+
+	local := got["local_dry_run"].(map[string]any)
+	if _, ok := local["scope"]; !ok {
+		t.Fatalf("missing local_dry_run.scope: %s", string(b))
+	}
+	entries, ok := local["entries"].([]any)
+	if !ok || len(entries) != 1 {
+		t.Fatalf("unexpected local_dry_run.entries: %s", string(b))
+	}
+	e0 := entries[0].(map[string]any)
+	for _, k := range []string{"ref", "old_tip", "new_tip", "status"} {
+		if _, ok := e0[k]; !ok {
+			t.Fatalf("missing local_dry_run.entries[0].%s: %s", k, string(b))
+		}
+	}
+	if e0["ref"] != "refs/heads/main" || e0["old_tip"] != "old1" || e0["new_tip"] != "new1" || e0["status"] != "changed" {
+		t.Fatalf("unexpected local_dry_run.entries[0]: %s", string(b))
+	}
+
+	lease := got["lease_plan"].(map[string]any)
+	leaseEntries, ok := lease["entries"].([]any)
+	if !ok || len(leaseEntries) != 1 {
+		t.Fatalf("unexpected lease_plan.entries: %s", string(b))
+	}
+	le0 := leaseEntries[0].(map[string]any)
+	for _, k := range []string{"ref", "expected_remote_old_tip", "new_tip", "status"} {
+		if _, ok := le0[k]; !ok {
+			t.Fatalf("missing lease_plan.entries[0].%s: %s", k, string(b))
+		}
+	}
+	if le0["expected_remote_old_tip"] != "old1" {
+		t.Fatalf("unexpected expected_remote_old_tip: %s", string(b))
+	}
+
+	// Symref omitempty: observed ref without symref omits field.
+	obsB, err := json.Marshal(ObservedRemoteRef{OID: "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(obsB), "symref") {
+		t.Fatalf("symref should be omitted when empty: %s", string(obsB))
+	}
+	obsB2, err := json.Marshal(ObservedRemoteRef{OID: "abc", Symref: "refs/heads/main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(obsB2), `"symref":"refs/heads/main"`) {
+		t.Fatalf("symref should be present when set: %s", string(obsB2))
 	}
 }
