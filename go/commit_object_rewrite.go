@@ -58,13 +58,30 @@ func writeCommitObjectsToStagingBatch(stagingDir string, raws [][]byte) ([]strin
 		if err := os.WriteFile(p, raw, 0o600); err != nil {
 			return nil, fmt.Errorf("write temp commit object: %w", err)
 		}
-		stdin.WriteString(p)
+		// --stdin-paths accepts Git's C-quoted path format. Quote every
+		// pathname so embedded newlines cannot split a single file into two.
+		stdin.WriteByte('"')
+		for _, c := range []byte(p) {
+			switch {
+			case c == '\\' || c == '"':
+				stdin.WriteByte('\\')
+				stdin.WriteByte(c)
+			case c < 0x20 || c == 0x7f:
+				fmt.Fprintf(&stdin, "\\%03o", c)
+			default:
+				stdin.WriteByte(c)
+			}
+		}
+		stdin.WriteByte('"')
 		stdin.WriteByte('\n')
 	}
 	cmd := exec.Command("git", "--no-replace-objects", "-C", stagingDir, "hash-object", "-w", "-t", "commit", "--stdin-paths")
 	cmd.Stdin = &stdin
 	out, err := cmd.Output()
 	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return nil, fmt.Errorf("git hash-object batch commit: %w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+		}
 		return nil, fmt.Errorf("git hash-object batch commit: %w", err)
 	}
 	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")

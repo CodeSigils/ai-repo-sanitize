@@ -3,11 +3,42 @@ package sanitize
 import (
 	"bytes"
 	"encoding/hex"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestWriteCommitObjectsWithSpecialTempPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses pathname characters unsupported on Windows")
+	}
+	staging := initStagingRepo(t)
+	base := t.TempDir()
+	tmp := filepath.Join(base, "line\nquote\"backslash\\")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	raw := []byte("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor Test <t@example.com> 1 +0000\ncommitter Test <t@example.com> 1 +0000\n\nmessage\n")
+	shas, err := writeCommitObjectsToStagingBatch(staging, [][]byte{raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shas) != 1 {
+		t.Fatalf("got %d objects, want 1", len(shas))
+	}
+	cmd := exec.Command("git", "-C", staging, "cat-file", "commit", shas[0])
+	got, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("stored object differs: got %q want %q", got, raw)
+	}
+}
 
 func initStagingRepo(t *testing.T) string {
 	t.Helper()

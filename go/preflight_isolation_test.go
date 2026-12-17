@@ -78,6 +78,33 @@ func TestPreflightRejectsGitObjectDirectoryBeforeMutation(t *testing.T) {
 	}
 }
 
+func TestPreflightWithNewlineInTempDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses pathname characters unsupported on Windows")
+	}
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before := runGit(t, src, "rev-parse", "HEAD")
+	tmp := filepath.Join(t.TempDir(), "line\nbreak")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	result, err := PreflightLocalBranchRewrite(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.ChangedBranches) != 1 || result.ChangedBranches[0] != "master" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if after := runGit(t, src, "rev-parse", "HEAD"); after != before {
+		t.Fatalf("source ref changed: before %s after %s", before, after)
+	}
+}
+
 func TestPreflightRejectsGitRepositoryRoutingOverrides(t *testing.T) {
 	for _, name := range []string{
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES",

@@ -662,6 +662,8 @@ source refs and object files as well as the hook/filter marker. These fixtures
 do not establish isolation against every possible Git configuration or every
 configuration-injection/environment variable, external process, filesystem race,
 or interruption.
+`TestPreflightWithNewlineInTempDirectory` covers an attributed history when the
+temporary directory contains a newline; it confirms the source ref is unchanged.
 This does **not** prove
 publish/lease binding, remote behavior, crash/power-loss boundaries, new-ref-creation
 freezing, concurrent writers beyond tested CAS cases, or cutover safety.
