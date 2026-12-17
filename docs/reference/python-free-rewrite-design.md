@@ -662,7 +662,7 @@ observed set matches the dry-run ref set exactly, each observed ref is a non-sym
 and each observed OID equals the local pre-rewrite old tip (expected lease); unchanged refs
 are lease-checked too. Missing/mismatched/extra/symbolic remote refs fail closed; the "new
 branch" (missing remote) case is not supported by this prototype and fails closed.
-Disposable tests prove match, mismatch, missing, extra, symbolic, and bad-entry cases. Additional disposable local-bare-repo snapshot tests (no network; local `git fetch`/ref snapshot only) prove real git ref-state shape compatibility and fail-closed mismatch when the observed remote snapshot drifts.
+Disposable tests prove match, mismatch, missing, extra, symbolic, and bad-entry cases. Additional disposable local-bare-repo snapshot tests (no network; local `git fetch`/ref snapshot only) prove real git ref-state shape compatibility and fail-closed mismatch when the observed remote snapshot drifts. `ObserveLocalBranchRefs(dir)` is an exported read-only local-repo ref-snapshot helper (no network fetch/push, no mutation) for constructing the observed map from a local/bare snapshot path.
 The staging clone avoids checkout and inherited templates, disables hooks on
 staging ref updates, and refuses selected repository-routing/config-injection
 environment overrides (`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,

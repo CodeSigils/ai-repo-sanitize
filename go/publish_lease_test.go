@@ -175,3 +175,34 @@ func TestPlanPublishLeaseFailsClosedOnRealLocalBareRepoDrift(t *testing.T) {
 		t.Fatalf("expected mismatch error, got %v", err)
 	}
 }
+
+func TestObserveLocalBranchRefsReadsLocalSnapshotOnly(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "--initial-branch", "master")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "user.email", "t@example.com")
+	runGit(t, dir, "config", "commit.gpgsign", "false")
+	runGit(t, dir, "commit", "--allow-empty", "-m", "root")
+	runGit(t, dir, "checkout", "-b", "feature")
+	runGit(t, dir, "commit", "--allow-empty", "-m", "feat")
+	runGit(t, dir, "tag", "v1")
+	master := strings.TrimSpace(runGit(t, dir, "rev-parse", "refs/heads/master"))
+	feature := strings.TrimSpace(runGit(t, dir, "rev-parse", "refs/heads/feature"))
+
+	obs, err := ObserveLocalBranchRefs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs) != 2 {
+		t.Fatalf("len=%d obs=%+v", len(obs), obs)
+	}
+	if obs["refs/heads/master"].OID != master || obs["refs/heads/master"].Symref != "" {
+		t.Fatalf("master=%+v", obs["refs/heads/master"])
+	}
+	if obs["refs/heads/feature"].OID != feature || obs["refs/heads/feature"].Symref != "" {
+		t.Fatalf("feature=%+v", obs["refs/heads/feature"])
+	}
+	if _, ok := obs["refs/tags/v1"]; ok {
+		t.Fatalf("tag should be ignored: %+v", obs["refs/tags/v1"])
+	}
+}

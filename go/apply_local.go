@@ -285,6 +285,24 @@ type PublishLeasePlan struct {
 	Entries []PublishLeaseEntry `json:"entries"`
 }
 
+// ObserveLocalBranchRefs reads local branch refs from dir as an observed ref-state map.
+// Read-only; no network fetch/push; no ref mutation. Intended for local snapshot/
+// bare-repo evidence inputs to PlanPublishLease.
+func ObserveLocalBranchRefs(dir string) (map[string]ObservedRemoteRef, error) {
+	refs, err := refFingerprint(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]ObservedRemoteRef{}
+	for name, info := range refs {
+		if !strings.HasPrefix(name, "refs/heads/") {
+			continue
+		}
+		out[name] = ObservedRemoteRef{OID: info.oid, Symref: info.symref}
+	}
+	return out, nil
+}
+
 // PlanPublishLease computes a deterministic publish/lease dry-run plan.
 // It fails closed unless observedRemote contains exactly the same ref set as
 // dryRun (by ref name), every observed ref is a non-symbolic OID, and every
