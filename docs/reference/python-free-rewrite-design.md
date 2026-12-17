@@ -745,6 +745,21 @@ freezing, concurrent writers beyond tested CAS cases, or cutover safety.
 This section defines required evidence gates for any future publish command. It is
 **not** an implementation, not CLI wiring, and not cutover approval.
 
+An internal disposable-local-repository experiment, `publishLocalLeasePlan`,
+requires a completed local backup marker, an independent verified backup object
+store, an explicit absolute local bare-repository path, a matching observed lease
+plan, and matching local rewritten branch tips. It reports the plan and records a
+`publish-started` marker before an atomic push with an explicit expected-old-value
+lease per ref. It rejects unchanged refs, local URL rewrites, mismatched snapshots,
+and report failures. Successful verification records `completed`; a failed push
+or verification requires inspection and leaves the earlier marker. Local fixtures
+cover success, mismatches, multi-ref refusal, lost client results, marker failures,
+and Git-only PATH execution. This helper is not a publish command or approval to
+use real remotes. Namespace creation, process interruption, configuration races,
+remote/network behavior, power-loss durability, and general ref coverage remain
+unproven; the unchanged-ref restriction is intentional until its lease behavior
+has a sound contract.
+
 Any future publish command must remain separate from rewrite planning/apply and
 must refuse to run unless all gates below are satisfied with recorded evidence:
 
