@@ -192,6 +192,23 @@ type LocalApplyPreflight struct {
 	TotalUpdates      int
 }
 
+// LocalApplyDryRunEntry is one snapshot-bound CAS ref update in a dry-run plan.
+// It describes intent only; no ref/object mutation or push is performed.
+type LocalApplyDryRunEntry struct {
+	Ref    string `json:"ref"`
+	OldTip string `json:"old_tip"`
+	NewTip string `json:"new_tip"`
+	Status string `json:"status"` // changed|unchanged
+}
+
+// LocalApplyDryRun is a read-only, snapshot-bound local branch apply plan.
+// It exposes the exact CAS update set (including unchanged refs) without
+// mutating refs/objects and without any publish/push/lease action.
+type LocalApplyDryRun struct {
+	Scope   RefScopeReport          `json:"scope"`
+	Entries []LocalApplyDryRunEntry `json:"entries"`
+}
+
 // planLocalBranchApplyPreflight validates a snapshot-bound local apply plan and
 // returns a read-only summary. It performs no ref/object mutations.
 func planLocalBranchApplyPreflight(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyPreflight, error) {
@@ -216,6 +233,35 @@ func planLocalBranchApplyPreflight(sourceDir, stagingDir string, results []Stagi
 	return out, nil
 }
 
+// planLocalBranchApplyDryRun validates a snapshot-bound local apply plan and
+// returns the exact CAS update set. It performs no ref/object mutations and no
+// publish/push/lease action.
+func planLocalBranchApplyDryRun(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyDryRun, error) {
+	plan, err := planStagingBranchApply(sourceDir, stagingDir, results, beforeRefs)
+	if err != nil {
+		return LocalApplyDryRun{}, err
+	}
+	scope := classifyRefScope(beforeRefs)
+	out := LocalApplyDryRun{Scope: scope, Entries: make([]LocalApplyDryRunEntry, 0, len(plan.Updates))}
+	for _, u := range plan.Updates {
+		status := "unchanged"
+		if u.Old != u.New {
+			status = "changed"
+		}
+		out.Entries = append(out.Entries, LocalApplyDryRunEntry{Ref: u.Ref, OldTip: u.Old, NewTip: u.New, Status: status})
+	}
+	sort.Slice(out.Entries, func(i, j int) bool { return out.Entries[i].Ref < out.Entries[j].Ref })
+	return out, nil
+}
+
+// PlanLocalBranchApplyDryRun is an exported read-only dry-run for a snapshot-
+// bound local branch apply plan. It returns the exact CAS ref update set
+// (including unchanged refs) without mutating refs/objects and without
+// publish/push/lease action. Experimental, non-wired.
+func PlanLocalBranchApplyDryRun(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) (LocalApplyDryRun, error) {
+	return planLocalBranchApplyDryRun(sourceDir, stagingDir, results, beforeRefs)
+}
+
 // PreflightLocalBranchRewrite is a read-only end-to-end preflight: it captures a
 // source ref snapshot, performs staging rewrite planning in a temporary clone,
 // and returns a local-apply preflight summary. It does not mutate source refs or
@@ -238,4 +284,29 @@ func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) 
 		return LocalApplyPreflight{}, err
 	}
 	return planLocalBranchApplyPreflight(sourceDir, stagingDir, results, before)
+}
+
+// PreflightLocalBranchRewriteDryRun is a read-only end-to-end dry-run: it
+// captures a source ref snapshot, performs staging rewrite planning in a
+// temporary clone, and returns the exact CAS ref update set (including unchanged
+// refs). It does not mutate source refs/objects and performs no publish/push/
+// lease action. Temporary staging data is removed on return. Experimental, non-wired.
+func PreflightLocalBranchRewriteDryRun(sourceDir string) (LocalApplyDryRun, error) {
+	if err := requireIsolatedStagingEnvironment(); err != nil {
+		return LocalApplyDryRun{}, err
+	}
+	before, err := refFingerprint(sourceDir)
+	if err != nil {
+		return LocalApplyDryRun{}, err
+	}
+	stagingDir, err := os.MkdirTemp("", "ai-repo-sanitize-preflight-*")
+	if err != nil {
+		return LocalApplyDryRun{}, fmt.Errorf("create temp staging dir: %w", err)
+	}
+	defer os.RemoveAll(stagingDir)
+	results, err := rewriteAllBranchesInStagingClone(sourceDir, stagingDir)
+	if err != nil {
+		return LocalApplyDryRun{}, err
+	}
+	return planLocalBranchApplyDryRun(sourceDir, stagingDir, results, before)
 }

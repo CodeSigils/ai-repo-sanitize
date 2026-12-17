@@ -650,6 +650,11 @@ blocked Git routing/config-injection env overrides fail closed with exit 1 and s
 unchanged, including `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
 `GIT_COMMON_DIR`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
 `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, and `GIT_CONFIG_VALUE_0`).
+`PlanLocalBranchApplyDryRun`/`PreflightLocalBranchRewriteDryRun` (library-only,
+non-wired) expose the exact snapshot-bound CAS plan as per-ref `ref/old_tip/new_tip/status`
+entries (including unchanged refs) with no ref/object mutation and no publish/push/lease
+action; disposable tests prove exact scope, unchanged-ref inclusion, drift/incomplete-scope
+fail-closed, and no source-ref mutation.
 The staging clone avoids checkout and inherited templates, disables hooks on
 staging ref updates, and refuses selected repository-routing/config-injection
 environment overrides (`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,

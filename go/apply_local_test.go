@@ -690,3 +690,161 @@ func TestPreflightLocalBranchRewriteFailsClosedOnUnsupportedRemoteRef(t *testing
 		t.Fatalf("expected unsupported ref error, got: %v", err)
 	}
 }
+
+func TestPlanLocalBranchApplyDryRunIsReadOnlyAndExact(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "feature")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "clean")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planLocalBranchApplyDryRun(src, staging, results, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Entries) != 2 {
+		t.Fatalf("entries=%+v", plan.Entries)
+	}
+	byRef := map[string]LocalApplyDryRunEntry{}
+	for _, e := range plan.Entries {
+		byRef[e.Ref] = e
+	}
+	feature := byRef["refs/heads/feature"]
+	master := byRef["refs/heads/master"]
+	if feature.Ref == "" || master.Ref == "" {
+		t.Fatalf("missing entries: %+v", plan.Entries)
+	}
+	if feature.Status != "changed" || feature.OldTip == "" || feature.NewTip == "" || feature.OldTip == feature.NewTip {
+		t.Fatalf("feature entry: %+v", feature)
+	}
+	if master.Status != "unchanged" || master.OldTip == "" || master.OldTip != master.NewTip {
+		t.Fatalf("master entry: %+v", master)
+	}
+	// Old tips match snapshot.
+	if feature.OldTip != before["refs/heads/feature"].oid {
+		t.Fatalf("feature old tip mismatch: %+v snapshot=%+v", feature, before["refs/heads/feature"])
+	}
+	if master.OldTip != before["refs/heads/master"].oid {
+		t.Fatalf("master old tip mismatch: %+v snapshot=%+v", master, before["refs/heads/master"])
+	}
+	// No mutation.
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Fatalf("source ref changed by dry-run: %s before=%+v after=%+v", k, v, after[k])
+		}
+	}
+}
+
+func TestPlanLocalBranchApplyDryRunFailsClosedOnRefDrift(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Move source ref after snapshot.
+	runGit(t, src, "commit", "--allow-empty", "-m", "later")
+	_, err = planLocalBranchApplyDryRun(src, staging, results, before)
+	if err == nil || !strings.Contains(err.Error(), "snapshot mismatch") {
+		t.Fatalf("expected snapshot mismatch, got: %v", err)
+	}
+}
+
+func TestPlanLocalBranchApplyDryRunFailsClosedOnIncompleteScope(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "side")
+	runGit(t, src, "commit", "--allow-empty", "-m", "side\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "clean")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(t.TempDir(), "staging")
+	results, err := rewriteAllBranchesInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Supply only master result.
+	filtered := results[:0]
+	for _, r := range results {
+		if r.Branch == "master" {
+			filtered = append(filtered, r)
+		}
+	}
+	_, err = planLocalBranchApplyDryRun(src, staging, filtered, before)
+	if err == nil || !strings.Contains(err.Error(), "do not match snapshot branch scope") {
+		t.Fatalf("expected scope mismatch, got: %v", err)
+	}
+}
+
+func TestPreflightLocalBranchRewriteDryRunIsReadOnly(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "t@example.com")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "checkout", "-b", "feature")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "checkout", "master")
+	runGit(t, src, "commit", "--allow-empty", "-m", "clean")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PreflightLocalBranchRewriteDryRun(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Entries) != 2 {
+		t.Fatalf("entries=%+v", plan.Entries)
+	}
+	byRef := map[string]LocalApplyDryRunEntry{}
+	for _, e := range plan.Entries {
+		byRef[e.Ref] = e
+	}
+	if byRef["refs/heads/feature"].Status != "changed" {
+		t.Fatalf("feature entry: %+v", byRef["refs/heads/feature"])
+	}
+	if byRef["refs/heads/master"].Status != "unchanged" {
+		t.Fatalf("master entry: %+v", byRef["refs/heads/master"])
+	}
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Fatalf("source ref changed by dry-run: %s before=%+v after=%+v", k, v, after[k])
+		}
+	}
+}
