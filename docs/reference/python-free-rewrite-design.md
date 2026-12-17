@@ -665,8 +665,12 @@ disposable depth-one clone fixture covers the preflight and dry-run paths.
 An unreadable or unexpected depth query is refused rather than treated as complete.
 The end-to-end preflight and local apply refuse staged, unstaged, and untracked
 worktree changes observed by Git; ignored files remain outside this check. Disposable
-fixtures verify refusal and preservation for each dirty state. This observation
-does not lock the worktree against concurrent changes after the check.
+fixtures verify refusal and preservation for each dirty state. Preflight checks
+again after planning; apply rechecks after verification and immediately before the
+ref transaction. Failure injection covers edits during planning, verification,
+and object transfer. A refusal after object transfer can leave unreachable
+objects but does not update refs. These observations do not lock the worktree
+against concurrent changes after the final check.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the

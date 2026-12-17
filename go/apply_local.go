@@ -109,6 +109,9 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 	if err != nil {
 		return err
 	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return fmt.Errorf("worktree changed during apply verification: %w", err)
+	}
 	updates := plan.Updates
 	byRef := map[string]StagingRewriteResult{}
 	for _, res := range results {
@@ -141,6 +144,9 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 		if _, err := writeCommitObjectsToStagingBatch(sourceDir, raws); err != nil {
 			return fmt.Errorf("transfer objects to source: %w", err)
 		}
+	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return fmt.Errorf("worktree changed before ref transaction (objects may have been transferred; refs were not updated): %w", err)
 	}
 
 	if err := atomicUpdateRefs(sourceDir, updates); err != nil {
@@ -453,7 +459,14 @@ func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) 
 	if err != nil {
 		return LocalApplyPreflight{}, err
 	}
-	return planLocalBranchApplyPreflight(sourceDir, stagingDir, results, before)
+	plan, err := planLocalBranchApplyPreflight(sourceDir, stagingDir, results, before)
+	if err != nil {
+		return LocalApplyPreflight{}, err
+	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return LocalApplyPreflight{}, fmt.Errorf("worktree changed during preflight: %w", err)
+	}
+	return plan, nil
 }
 
 // PreflightLocalBranchRewriteDryRun is a read-only end-to-end dry-run: it
@@ -481,5 +494,12 @@ func PreflightLocalBranchRewriteDryRun(sourceDir string) (LocalApplyDryRun, erro
 	if err != nil {
 		return LocalApplyDryRun{}, err
 	}
-	return planLocalBranchApplyDryRun(sourceDir, stagingDir, results, before)
+	plan, err := planLocalBranchApplyDryRun(sourceDir, stagingDir, results, before)
+	if err != nil {
+		return LocalApplyDryRun{}, err
+	}
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return LocalApplyDryRun{}, fmt.Errorf("worktree changed during preflight: %w", err)
+	}
+	return plan, nil
 }

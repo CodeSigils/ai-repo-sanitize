@@ -837,6 +837,96 @@ func TestPreflightAndApplyRejectDirtyWorktree(t *testing.T) {
 	}
 }
 
+func TestApplyRejectsWorktreeChangesAtMutationBoundaries(t *testing.T) {
+	for _, tc := range []struct{ name, trigger, want string }{
+		{"during verification", "rev-list", "worktree changed during apply verification"},
+		{"during object transfer", "hash-object", "worktree changed before ref transaction"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := t.TempDir()
+			runGit(t, src, "init", "-q", "--initial-branch", "master")
+			runGit(t, src, "config", "user.name", "Test")
+			runGit(t, src, "config", "user.email", "t@example.com")
+			runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+			before, err := refFingerprint(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			staging := filepath.Join(t.TempDir(), "staging")
+			results, err := rewriteAllBranchesInStagingClone(src, staging)
+			if err != nil {
+				t.Fatal(err)
+			}
+			realGit, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			file := filepath.Join(src, "concurrent-edit")
+			marker := filepath.Join(bin, "triggered")
+			script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = %s ] && [ ! -f %s ]; then : > %s; %s \"$@\"; printf changed > %s; exit 0; fi; done\nexec %s \"$@\"\n", strconv.Quote(tc.trigger), strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(file), strconv.Quote(realGit))
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			err = applyStagingRewriteToSourceBranches(src, staging, results, before)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+			after, err := refFingerprint(src)
+			if err != nil || !sameRefFingerprint(before, after) {
+				t.Fatalf("source refs changed: %v", err)
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != "changed" {
+				t.Fatalf("concurrent edit lost: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestPreflightRejectsWorktreeChangeDuringPlanning(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dry-run=%t", dryRun), func(t *testing.T) {
+			src := t.TempDir()
+			runGit(t, src, "init", "-q", "--initial-branch", "master")
+			runGit(t, src, "config", "user.name", "Test")
+			runGit(t, src, "config", "user.email", "t@example.com")
+			runGit(t, src, "commit", "--allow-empty", "-m", "root")
+			before, err := refFingerprint(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			realGit, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			file := filepath.Join(src, "concurrent-edit")
+			marker := filepath.Join(bin, "triggered")
+			script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = rev-list ] && [ ! -f %s ]; then : > %s; %s \"$@\"; printf changed > %s; exit 0; fi; done\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(file), strconv.Quote(realGit))
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if dryRun {
+				_, err = PreflightLocalBranchRewriteDryRun(src)
+			} else {
+				_, err = PreflightLocalBranchRewrite(src)
+			}
+			if err == nil || !strings.Contains(err.Error(), "worktree changed during preflight") {
+				t.Fatalf("expected worktree drift refusal, got %v", err)
+			}
+			after, err := refFingerprint(src)
+			if err != nil || !sameRefFingerprint(before, after) {
+				t.Fatalf("source refs changed: %v", err)
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != "changed" {
+				t.Fatalf("concurrent edit lost: %q, %v", data, err)
+			}
+		})
+	}
+}
+
 func TestPreflightLocalBranchRewriteFailsClosedOnUnsupportedTag(t *testing.T) {
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")
