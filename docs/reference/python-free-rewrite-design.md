@@ -688,3 +688,36 @@ freezing, concurrent writers beyond tested CAS cases, or cutover safety.
 - **Publish (if ever wired):** push only with explicit lease(s) bound to verified expected remote OIDs; treat transport/push ambiguity as uncertain outcome requiring inspection (no automatic retry of side effects).
 - **Recovery:** on any failure before source mutation, no source refs changed. After source mutation/push ambiguity, record snapshot, planned map, staging result, and remote state for manual recovery; do not auto-retry.
 - **Unsupported:** signed/mergetag/unknown headers, replacement refs, alternates/partial clone/worktree, unsupported ref scopes, encoding/extra-header policies not proven.
+
+## Publish command contract / evidence gates (not implemented)
+
+This section defines required evidence gates for any future publish command. It is
+**not** an implementation, not CLI wiring, and not cutover approval.
+
+Any future publish command must remain separate from rewrite planning/apply and
+must refuse to run unless all gates below are satisfied with recorded evidence:
+
+- **Explicit input:** caller supplies source repo path and an explicit observed
+  remote snapshot (local path/snapshot evidence in prototype terms; no implicit
+  network fetch inside the plan). The command must print/report the exact ref
+  lease plan (`ref`, expected remote OID, new tip, status) before any side effect.
+- **Preconditions:** clean preflight dry-run (`PreflightLocalBranchRewriteDryRun`
+  or equivalent) succeeds for the same snapshot; local apply dry-run and
+  publish-lease plan (`PlanPublishLease` / `PlanLocalPublishLeaseDryRun`) both
+  succeed; no unsupported ref scope; no snapshot drift.
+- **Lease binding:** every pushed ref uses an explicit expected-old-value lease
+  equal to the observed remote OID and the local pre-rewrite old tip. No
+  force-push without lease. Missing-remote/new-branch requires an explicit
+  separately evidenced contract (current prototype fails closed).
+- **No hidden side effects:** no push/fetch/mutation during planning; no
+  automatic retry after an ambiguous push/transport outcome; no tag/remote
+  namespace rewrite unless separately evidenced.
+- **Uncertain outcome handling:** transport failure, non-zero exit after send,
+  lease rejection, partial ref update, or post-push verification failure is
+  reported as uncertain/requires-inspection with snapshot, dry-run, lease plan,
+  and observed remote state recorded.
+- **Evidence required before wiring:** disposable end-to-end fixture proving
+  successful leased push to a local bare repo (no network), fail-closed lease
+  mismatch/drift, fail-closed partial/ambiguous outcome reporting, and no source
+  mutation on planning. Real-remote/network behavior remains unproven until
+  separately evidenced.
