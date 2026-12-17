@@ -655,6 +655,14 @@ non-wired) expose the exact snapshot-bound CAS plan as per-ref `ref/old_tip/new_
 entries (including unchanged refs) with no ref/object mutation and no publish/push/lease
 action; disposable tests prove exact scope, unchanged-ref inclusion, drift/incomplete-scope
 fail-closed, and no source-ref mutation.
+`PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
+dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
+ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the
+observed set matches the dry-run ref set exactly, each observed ref is a non-symbolic OID,
+and each observed OID equals the local pre-rewrite old tip (expected lease); unchanged refs
+are lease-checked too. Missing/mismatched/extra/symbolic remote refs fail closed; the "new
+branch" (missing remote) case is not supported by this prototype and fails closed.
+Disposable tests prove match, mismatch, missing, extra, symbolic, and bad-entry cases.
 The staging clone avoids checkout and inherited templates, disables hooks on
 staging ref updates, and refuses selected repository-routing/config-injection
 environment overrides (`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,

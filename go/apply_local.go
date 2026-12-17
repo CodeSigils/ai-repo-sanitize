@@ -262,6 +262,88 @@ func PlanLocalBranchApplyDryRun(sourceDir, stagingDir string, results []StagingR
 	return planLocalBranchApplyDryRun(sourceDir, stagingDir, results, beforeRefs)
 }
 
+// ObservedRemoteRef is an explicit observed remote ref state supplied by caller.
+// No network fetch is performed by this package.
+type ObservedRemoteRef struct {
+	OID    string `json:"oid"`
+	Symref string `json:"symref,omitempty"`
+}
+
+// PublishLeaseEntry is one deterministic publish-lease expectation.
+// It is plan data only; no push is performed.
+type PublishLeaseEntry struct {
+	Ref               string `json:"ref"`
+	ExpectedRemoteOID string `json:"expected_remote_old_tip"`
+	NewTip            string `json:"new_tip"`
+	Status            string `json:"status"` // changed|unchanged
+}
+
+// PublishLeasePlan is a read-only publish/lease dry-run plan derived from a
+// local apply dry-run and an explicitly observed remote ref state.
+// It performs no network access, no push, and no ref mutation.
+type PublishLeasePlan struct {
+	Entries []PublishLeaseEntry `json:"entries"`
+}
+
+// PlanPublishLease computes a deterministic publish/lease dry-run plan.
+// It fails closed unless observedRemote contains exactly the same ref set as
+// dryRun (by ref name), every observed ref is a non-symbolic OID, and every
+// observed OID matches the local pre-rewrite old tip (the expected lease).
+// Unchanged refs are lease-checked too. No network fetch, no push, no mutation.
+func PlanPublishLease(dryRun LocalApplyDryRun, observedRemote map[string]ObservedRemoteRef) (PublishLeasePlan, error) {
+	if len(dryRun.Entries) == 0 {
+		return PublishLeasePlan{}, fmt.Errorf("publish lease requires at least one dry-run entry")
+	}
+	seen := map[string]bool{}
+	entries := make([]PublishLeaseEntry, 0, len(dryRun.Entries))
+	for _, e := range dryRun.Entries {
+		ref := strings.TrimSpace(e.Ref)
+		if ref == "" {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: dry-run entry has empty ref")
+		}
+		if !strings.HasPrefix(ref, "refs/heads/") {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: unsupported ref %q", ref)
+		}
+		if strings.TrimSpace(e.OldTip) == "" || strings.TrimSpace(e.NewTip) == "" {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing tip for %s", ref)
+		}
+		if e.Status != "changed" && e.Status != "unchanged" {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: invalid status %q for %s", e.Status, ref)
+		}
+		if e.Status == "changed" && e.OldTip == e.NewTip {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: changed entry has identical tips for %s", ref)
+		}
+		if e.Status == "unchanged" && e.OldTip != e.NewTip {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: unchanged entry has different tips for %s", ref)
+		}
+		if seen[ref] {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: duplicate dry-run ref %s", ref)
+		}
+		seen[ref] = true
+		obs, ok := observedRemote[ref]
+		if !ok {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing observed remote ref %s", ref)
+		}
+		if strings.TrimSpace(obs.Symref) != "" {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: symbolic remote ref not supported %s -> %s", ref, obs.Symref)
+		}
+		if strings.TrimSpace(obs.OID) == "" {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing observed remote oid for %s", ref)
+		}
+		if obs.OID != e.OldTip {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease mismatch for %s: expected remote old tip %s, observed %s", ref, e.OldTip, obs.OID)
+		}
+		entries = append(entries, PublishLeaseEntry{Ref: ref, ExpectedRemoteOID: e.OldTip, NewTip: e.NewTip, Status: e.Status})
+	}
+	for ref := range observedRemote {
+		if !seen[ref] {
+			return PublishLeasePlan{}, fmt.Errorf("publish lease: unexpected observed remote ref %s", ref)
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Ref < entries[j].Ref })
+	return PublishLeasePlan{Entries: entries}, nil
+}
+
 // PreflightLocalBranchRewrite is a read-only end-to-end preflight: it captures a
 // source ref snapshot, performs staging rewrite planning in a temporary clone,
 // and returns a local-apply preflight summary. It does not mutate source refs or
