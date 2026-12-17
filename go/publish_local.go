@@ -48,6 +48,32 @@ func requireNoLocalURLRewrites(dir string) error {
 	return nil
 }
 
+func verifyLocalPublishGraph(source, backup string, dryRun LocalApplyDryRun, mapping []RewriteMapEntry) error {
+	if len(mapping) == 0 {
+		return fmt.Errorf("recovery state has no rewrite map")
+	}
+	staging, err := os.MkdirTemp("", "ai-repo-sanitize-backup-verify-*")
+	if err != nil {
+		return fmt.Errorf("create backup verification clone: %w", err)
+	}
+	defer os.RemoveAll(staging)
+	if err := cloneForStaging(backup, staging); err != nil {
+		return fmt.Errorf("clone backup for verification: %w", err)
+	}
+	for _, entry := range dryRun.Entries {
+		if err := updateStagingRef(staging, entry.Ref, entry.OldTip); err != nil {
+			return fmt.Errorf("prepare backup ref %s: %w", entry.Ref, err)
+		}
+	}
+	for _, entry := range dryRun.Entries {
+		result := StagingRewriteResult{Branch: strings.TrimPrefix(entry.Ref, "refs/heads/"), OldTip: entry.OldTip, NewTip: entry.NewTip, Entries: mapping}
+		if err := verifyStagingRewriteResult(staging, source, result); err != nil {
+			return fmt.Errorf("verify publish graph for %s: %w", entry.Ref, err)
+		}
+	}
+	return nil
+}
+
 // publishLocalLeasePlan is a disposable-local-repository experiment. The
 // caller supplies a previously verified plan and an explicit bare repository.
 // It is not connected to the CLI and does not provide production recovery.
@@ -144,9 +170,10 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 		return fmt.Errorf("read backup recovery state: %w", err)
 	}
 	var state struct {
-		Phase   string                  `json:"phase"`
-		WorkDir string                  `json:"work_dir"`
-		Entries []LocalApplyDryRunEntry `json:"entries"`
+		Phase      string                  `json:"phase"`
+		WorkDir    string                  `json:"work_dir"`
+		Entries    []LocalApplyDryRunEntry `json:"entries"`
+		RewriteMap []RewriteMapEntry       `json:"rewrite_map"`
 	}
 	err = json.Unmarshal(stateData, &state)
 	if err != nil {
@@ -198,6 +225,23 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 			return fmt.Errorf("source ref does not match verified publish tip: %s", entry.Ref)
 		}
 	}
+	if err := verifyLocalPublishGraph(sourceDir, backup, dryRun, state.RewriteMap); err != nil {
+		return err
+	}
+	verifiedRefs, err := refFingerprint(sourceDir)
+	if err != nil {
+		return err
+	}
+	if !sameRefFingerprint(refs, verifiedRefs) {
+		return fmt.Errorf("source refs changed during publish graph verification")
+	}
+	verifiedBackup, err := ObserveLocalBranchRefs(backup)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(backupRefs, verifiedBackup) {
+		return fmt.Errorf("backup refs changed during publish graph verification")
+	}
 	var output strings.Builder
 	output.WriteString("local publish plan (push follows; disposable local remote only)\n")
 	for _, entry := range plan.Entries {
@@ -236,7 +280,7 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	if !bytes.Equal(stateData, currentState) {
 		return fmt.Errorf("backup recovery state changed after publish report")
 	}
-	if err := writeState(backup, map[string]any{"phase": "publish-started", "work_dir": source, "remote_dir": remote, "entries": dryRun.Entries, "lease_plan": plan}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "publish-started", "work_dir": source, "remote_dir": remote, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap, "lease_plan": plan}); err != nil {
 		return err
 	}
 	args := []string{"-C", sourceDir, "push", "--atomic", "--no-follow-tags", "--recurse-submodules=no"}
@@ -264,7 +308,7 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 			return fmt.Errorf("local publish verification failed for %s; inspect remote before retrying", entry.Ref)
 		}
 	}
-	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "remote_dir": remote, "entries": dryRun.Entries, "lease_plan": plan, "pushed": true}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "remote_dir": remote, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap, "lease_plan": plan, "pushed": true}); err != nil {
 		return err
 	}
 	return nil

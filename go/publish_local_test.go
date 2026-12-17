@@ -164,6 +164,50 @@ func TestPublishLocalLeasePlanReportFailureDoesNotPush(t *testing.T) {
 	}
 }
 
+func TestPublishLocalLeasePlanRejectsForgedCommitGraph(t *testing.T) {
+	src, backup, remote, dryRun, plan := localPublishFixture(t, false)
+	marker, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		WorkDir    string            `json:"work_dir"`
+		RewriteMap []RewriteMapEntry `json:"rewrite_map"`
+	}
+	if err := json.Unmarshal(marker, &state); err != nil {
+		t.Fatal(err)
+	}
+	tree := runGit(t, src, "rev-parse", "refs/heads/master^{tree}")
+	parent := runGit(t, src, "rev-parse", "refs/heads/master^")
+	forged := runGit(t, src, "commit-tree", tree, "-p", parent, "-m", "forged message")
+	runGit(t, src, "update-ref", "refs/heads/master", forged)
+	dryRun.Entries[0].NewTip = forged
+	plan.Entries[0].NewTip = forged
+	found := false
+	for i := range state.RewriteMap {
+		if state.RewriteMap[i].OldSHA == dryRun.Entries[0].OldTip {
+			state.RewriteMap[i].NewSHA = forged
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("old tip missing from fixture rewrite map")
+	}
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": state.WorkDir, "entries": dryRun.Entries, "rewrite_map": state.RewriteMap}); err != nil {
+		t.Fatal(err)
+	}
+	var report bytes.Buffer
+	if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &report); err == nil || !strings.Contains(err.Error(), "message mismatch") {
+		t.Fatalf("expected graph verification failure, got %v", err)
+	}
+	if report.Len() != 0 {
+		t.Fatalf("unexpected report: %q", report.String())
+	}
+	if got := runGit(t, remote, "rev-parse", "refs/heads/master"); got != plan.Entries[0].ExpectedRemoteOID {
+		t.Fatalf("remote changed: %s", got)
+	}
+}
+
 func TestPublishLocalLeasePlanMarkerFailureBeforePush(t *testing.T) {
 	src, backup, remote, dryRun, plan := localPublishFixture(t, false)
 	writer := publishWriterFunc(func(p []byte) (int, error) {

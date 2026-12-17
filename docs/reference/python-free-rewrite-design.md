@@ -772,9 +772,13 @@ use real remotes. Namespace creation, process interruption, configuration races,
 remote/network behavior, power-loss durability, and general ref coverage remain
 unproven; the unchanged-ref restriction is intentional until its lease behavior
 has a sound contract.
-The marker is local evidence, not an authenticated proof: this experiment does
-not independently reconstruct and verify the full rewritten commit mapping at
-publish time. It must not be used as a production publication authorization.
+The marker is local evidence, not an authenticated proof. Before this experiment
+pushes, it clones the backup into disposable staging and independently checks
+the relevant mapping and reachable commit graphs against the current source refs.
+A forged-message fixture is refused before reporting or pushing. Ref and object
+races remain possible, and this is not production publication authorization.
+The prototype currently caps the recovery marker read at 4 MiB; histories whose
+recorded maps exceed that limit cannot use this local publish experiment.
 Disposable two-branch fixtures also cover a successful publish and a race in a
 pre-push hook after remote ref advertisement: moving one remote branch causes
 the atomic push to fail without advancing the other branch. This does not prove

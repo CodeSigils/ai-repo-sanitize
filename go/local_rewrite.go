@@ -31,7 +31,7 @@ func rewriteLocalBranches(sourceDir string) ([]LocalApplyDryRunEntry, error) {
 	return rewriteLocalBranchesFromSnapshot(sourceDir, before, nil)
 }
 
-func rewriteLocalBranchesFromSnapshot(sourceDir string, before map[string]refInfo, beforeApply func([]LocalApplyDryRunEntry) error) ([]LocalApplyDryRunEntry, error) {
+func rewriteLocalBranchesFromSnapshot(sourceDir string, before map[string]refInfo, beforeApply func([]LocalApplyDryRunEntry, []RewriteMapEntry) error) ([]LocalApplyDryRunEntry, error) {
 	staging, err := os.MkdirTemp("", "ai-repo-sanitize-local-rewrite-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp staging dir: %w", err)
@@ -46,7 +46,7 @@ func rewriteLocalBranchesFromSnapshot(sourceDir string, before map[string]refInf
 		return nil, err
 	}
 	if beforeApply != nil {
-		if err := beforeApply(plan.Entries); err != nil {
+		if err := beforeApply(plan.Entries, results[0].Entries); err != nil {
 			return nil, err
 		}
 	}
@@ -142,13 +142,15 @@ func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDr
 	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": source}); err != nil {
 		return nil, err
 	}
-	entries, err := rewriteLocalBranchesFromSnapshot(source, before, func(entries []LocalApplyDryRunEntry) error {
-		return writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "entries": entries})
+	var rewriteMap []RewriteMapEntry
+	entries, err := rewriteLocalBranchesFromSnapshot(source, before, func(entries []LocalApplyDryRunEntry, mapping []RewriteMapEntry) error {
+		rewriteMap = mapping
+		return writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "entries": entries, "rewrite_map": mapping})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("local rewrite failed; inspect backup, worktree and refs before retrying: %w", err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "entries": entries}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "entries": entries, "rewrite_map": rewriteMap}); err != nil {
 		return nil, err
 	}
 	return entries, nil

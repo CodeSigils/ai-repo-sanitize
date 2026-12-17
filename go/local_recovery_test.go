@@ -101,6 +101,10 @@ func TestInspectLocalRewriteRecoveryRejectsWrongWorktree(t *testing.T) {
 
 func TestInspectLocalPublishRecoveryOriginalAndRewritten(t *testing.T) {
 	src, backup, remote, dryRun, plan := localPublishFixture(t, false)
+	completedMarker, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := inspectLocalPublishRecovery(src, backup, remote); err == nil {
 		t.Fatal("expected refusal before publish-started marker")
 	}
@@ -119,7 +123,7 @@ func TestInspectLocalPublishRecoveryOriginalAndRewritten(t *testing.T) {
 	if err != nil || report.Local.LocalRefs != "rewritten" || report.RemoteBranches != "original" {
 		t.Fatalf("unexpected original remote: %+v, %v", report, err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": canonicalSource, "entries": dryRun.Entries}); err != nil {
+	if err := os.WriteFile(backup+".rewrite-state.json", completedMarker, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
