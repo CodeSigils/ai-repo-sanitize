@@ -81,6 +81,20 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 	if err := requireSupportedObjectFormat(remote); err != nil {
 		return err
 	}
+	remoteAlternates, err := hasObjectAlternates(remote)
+	if err != nil {
+		return err
+	}
+	if remoteAlternates {
+		return fmt.Errorf("local remote object alternates are unsupported")
+	}
+	remotePartial, err := hasPartialClone(remote)
+	if err != nil {
+		return err
+	}
+	if remotePartial {
+		return fmt.Errorf("partial local remote is unsupported")
+	}
 	backup, err := filepath.EvalSymlinks(backupDir)
 	if err != nil {
 		return fmt.Errorf("resolve local backup: %w", err)
@@ -114,6 +128,13 @@ func publishLocalLeasePlan(sourceDir, backupDir, remoteDir string, dryRun LocalA
 		if same {
 			return fmt.Errorf("backup must have an independent object store")
 		}
+	}
+	same, err := sameGitObjectStore(sourceDir, remote)
+	if err != nil {
+		return fmt.Errorf("verify local remote isolation: %w", err)
+	}
+	if same {
+		return fmt.Errorf("local remote must have an independent object store")
 	}
 	if _, err := git(backup, "--no-replace-objects", "fsck", "--full", "--no-reflogs"); err != nil {
 		return fmt.Errorf("verify backup objects: %w", err)

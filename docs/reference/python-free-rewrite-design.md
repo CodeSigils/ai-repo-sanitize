@@ -759,6 +759,12 @@ use real remotes. Namespace creation, process interruption, configuration races,
 remote/network behavior, power-loss durability, and general ref coverage remain
 unproven; the unchanged-ref restriction is intentional until its lease behavior
 has a sound contract.
+Disposable two-branch fixtures also cover a successful publish and a race in a
+pre-push hook after remote ref advertisement: moving one remote branch causes
+the atomic push to fail without advancing the other branch. This does not prove
+equivalent behavior for hosted remotes, other Git versions, or other race timings.
+The local source, backup, and remote must have independent object directories;
+backup and remote alternates and partial-clone configurations are refused.
 
 Any future publish command must remain separate from rewrite planning/apply and
 must refuse to run unless all gates below are satisfied with recorded evidence:

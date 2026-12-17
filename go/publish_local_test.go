@@ -192,6 +192,57 @@ func TestPublishLocalLeasePlanRejectsLocalURLRewrite(t *testing.T) {
 	}
 }
 
+func TestPublishLocalLeasePlanRejectsSharedRemoteObjectStore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a Unix directory symlink")
+	}
+	src, backup, remote, dryRun, plan := localPublishFixture(t, false)
+	objects := filepath.Join(remote, "objects")
+	if err := os.RemoveAll(objects); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(src, ".git", "objects"), objects); err != nil {
+		t.Fatal(err)
+	}
+	var report bytes.Buffer
+	if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &report); err == nil || !strings.Contains(err.Error(), "independent object store") {
+		t.Fatalf("expected isolation refusal, got %v", err)
+	}
+	if got := runGit(t, remote, "rev-parse", "refs/heads/master"); got != plan.Entries[0].ExpectedRemoteOID {
+		t.Fatalf("remote changed: %s", got)
+	}
+}
+
+func TestPublishLocalLeasePlanRejectsIncompleteObjectStores(t *testing.T) {
+	for _, target := range []string{"remote alternates", "backup alternates", "remote partial", "backup partial"} {
+		t.Run(target, func(t *testing.T) {
+			src, backup, remote, dryRun, plan := localPublishFixture(t, false)
+			repo := remote
+			if strings.HasPrefix(target, "backup") {
+				repo = backup
+			}
+			if strings.HasSuffix(target, "alternates") {
+				path := filepath.Join(repo, "objects", "info", "alternates")
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(filepath.Join(src, ".git", "objects")+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				runGit(t, repo, "config", "remote.origin.promisor", "true")
+			}
+			var report bytes.Buffer
+			if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &report); err == nil {
+				t.Fatal("expected incomplete-store refusal")
+			}
+			if got := runGit(t, remote, "rev-parse", "refs/heads/master"); got != plan.Entries[0].ExpectedRemoteOID {
+				t.Fatalf("remote changed: %s", got)
+			}
+		})
+	}
+}
+
 func TestPublishLocalLeasePlanRejectsChangesDuringReport(t *testing.T) {
 	for _, target := range []string{"source", "remote", "backup", "state"} {
 		t.Run(target, func(t *testing.T) {
@@ -226,7 +277,8 @@ func TestPublishLocalLeasePlanRejectsChangesDuringReport(t *testing.T) {
 	}
 }
 
-func TestPublishLocalLeasePlanAtomicallyRejectsOneMovedRef(t *testing.T) {
+func multiLocalPublishFixture(t *testing.T) (string, string, string, string, LocalApplyDryRun, PublishLeasePlan, map[string]ObservedRemoteRef) {
+	t.Helper()
 	src := t.TempDir()
 	runGit(t, src, "init", "-q", "--initial-branch", "master")
 	runGit(t, src, "config", "user.name", "Test")
@@ -255,6 +307,11 @@ func TestPublishLocalLeasePlanAtomicallyRejectsOneMovedRef(t *testing.T) {
 	if _, err := rewriteLocalBranchesWithBackup(src, backup); err != nil {
 		t.Fatal(err)
 	}
+	return src, backup, remote, root, dryRun, plan, observed
+}
+
+func TestPublishLocalLeasePlanAtomicallyRejectsOneMovedRef(t *testing.T) {
+	src, backup, remote, root, dryRun, plan, observed := multiLocalPublishFixture(t)
 	writer := publishWriterFunc(func(p []byte) (int, error) {
 		runGit(t, remote, "update-ref", "refs/heads/side", root)
 		return len(p), nil
@@ -267,6 +324,54 @@ func TestPublishLocalLeasePlanAtomicallyRejectsOneMovedRef(t *testing.T) {
 	}
 	if got := runGit(t, remote, "rev-parse", "refs/heads/side"); got != root {
 		t.Fatalf("side changed: %s", got)
+	}
+}
+
+func TestPublishLocalLeasePlanPublishesMultipleRefs(t *testing.T) {
+	src, backup, remote, _, dryRun, plan, _ := multiLocalPublishFixture(t)
+	var report bytes.Buffer
+	if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Entries) != 2 {
+		t.Fatalf("got %d entries, want 2", len(plan.Entries))
+	}
+	for _, entry := range plan.Entries {
+		if got := runGit(t, remote, "rev-parse", entry.Ref); got != entry.NewTip {
+			t.Fatalf("%s got %s want %s", entry.Ref, got, entry.NewTip)
+		}
+		if got := runGit(t, backup, "rev-parse", entry.Ref); got != entry.ExpectedRemoteOID {
+			t.Fatalf("backup %s changed: %s", entry.Ref, got)
+		}
+	}
+}
+
+func TestPublishLocalLeasePlanAtomicRaceAfterAdvertisement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a Unix shell hook")
+	}
+	src, backup, remote, root, dryRun, plan, observed := multiLocalPublishFixture(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(src, ".git", "hooks", "pre-push")
+	script := fmt.Sprintf("#!/bin/sh\nexec %s -C %s update-ref refs/heads/side %s %s\n", strconv.Quote(realGit), strconv.Quote(remote), strconv.Quote(root), strconv.Quote(observed["refs/heads/side"].OID))
+	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var report bytes.Buffer
+	if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &report); err == nil || !strings.Contains(err.Error(), "outcome uncertain") {
+		t.Fatalf("expected uncertain outcome, got %v", err)
+	}
+	if got := runGit(t, remote, "rev-parse", "refs/heads/master"); got != observed["refs/heads/master"].OID {
+		t.Fatalf("master changed: %s", got)
+	}
+	if got := runGit(t, remote, "rev-parse", "refs/heads/side"); got != root {
+		t.Fatalf("side race not observed: %s", got)
+	}
+	if phase := localPublishStatePhase(t, backup); phase != "publish-started" {
+		t.Fatalf("phase=%s", phase)
 	}
 }
 
