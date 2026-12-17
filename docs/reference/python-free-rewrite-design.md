@@ -679,6 +679,11 @@ no Python or git-filter-repo, checks refs, trees, worktree and original object
 availability, and confirms unsupported tags are refused without ref changes.
 This establishes only that covered local prototype path; it is not runtime parity
 or cutover evidence.
+An additional multi-branch merge fixture compares the complete reachable commit
+graphs from this local path and the Python rewrite: messages, ordered parents,
+trees, and other commit headers. It requires the Python oracle and git-filter-repo
+and skips if either executable is unavailable; a Python rewrite failure is fatal.
+One fixture does not establish parity for all object or ref shapes.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the
