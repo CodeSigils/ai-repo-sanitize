@@ -120,3 +120,61 @@ func TestRewriteBranchesAndLightweightCommitTagsRejectsAnnotatedTag(t *testing.T
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestRewriteBranchesAndLightweightCommitTagsPreservesUnchangedTarget(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "config", "commit.gpgsign", "false")
+	runGit(t, src, "config", "tag.gpgsign", "false")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	root := runGit(t, src, "rev-parse", "HEAD")
+	runGit(t, src, "tag", "root-tag", root)
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	staging := filepath.Join(t.TempDir(), "staging")
+	_, tags, err := rewriteBranchesAndLightweightCommitTagsInStagingClone(src, staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 1 {
+		t.Fatalf("got %d tags, want 1", len(tags))
+	}
+	if tags[0].OldOID != root || tags[0].NewOID != root {
+		t.Fatalf("unexpected tag result: %+v", tags[0])
+	}
+	if got := runGit(t, staging, "rev-parse", "refs/tags/root-tag^{commit}"); got != root {
+		t.Fatalf("staging tag %s, want %s", got, root)
+	}
+}
+
+func TestRewriteBranchesAndLightweightCommitTagsRejectsRemoteRef(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "config", "commit.gpgsign", "false")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "update-ref", "refs/remotes/origin/master", "HEAD")
+	staging := filepath.Join(t.TempDir(), "staging")
+	_, _, err := rewriteBranchesAndLightweightCommitTagsInStagingClone(src, staging)
+	if err == nil || !strings.Contains(err.Error(), "unsupported ref scope") {
+		t.Fatalf("expected unsupported ref scope, got %v", err)
+	}
+}
+
+func TestRewriteBranchesAndLightweightCommitTagsRejectsNonCommitTagTarget(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "config", "commit.gpgsign", "false")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	blob := strings.TrimSpace(runGit(t, src, "hash-object", "-w", filepath.Join(src, ".git", "HEAD")))
+	runGit(t, src, "update-ref", "refs/tags/blob-tag", blob)
+	staging := filepath.Join(t.TempDir(), "staging")
+	_, _, err := rewriteBranchesAndLightweightCommitTagsInStagingClone(src, staging)
+	if err == nil || !strings.Contains(err.Error(), "unsupported tag object type") {
+		t.Fatalf("expected unsupported tag object type, got %v", err)
+	}
+}
