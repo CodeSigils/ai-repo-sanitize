@@ -385,3 +385,38 @@ func TestLocalRewriteWithBackupFailsBeforeApplyIfPlanCannotBeRecorded(t *testing
 		t.Fatalf("unexpected marker %s: %v", data, err)
 	}
 }
+
+func TestLocalRewriteWithBackupRejectsMissingBackupObject(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip := before["refs/heads/master"].oid
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	object := filepath.Join(backup, "objects", tip[:2], tip[2:])
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = --mirror ]; then %s \"$@\"; /bin/rm %s; exit 0; fi; done\nexec %s \"$@\"\n", strconv.Quote(realGit), strconv.Quote(object), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := rewriteLocalBranchesWithBackup(src, backup); err == nil || !strings.Contains(err.Error(), "verify backup objects") {
+		t.Fatalf("expected backup integrity refusal, got %v", err)
+	}
+	after, err := refFingerprint(src)
+	if err != nil || !sameRefFingerprint(before, after) {
+		t.Fatalf("source refs changed: %v", err)
+	}
+	if _, err := os.Lstat(backup + ".rewrite-state.json"); !os.IsNotExist(err) {
+		t.Fatalf("unexpected marker: %v", err)
+	}
+}

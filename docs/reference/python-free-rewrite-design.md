@@ -696,6 +696,9 @@ refs stay unchanged with `backup-ready` retained. Backup and staging clone
 commands restrict transport to local files and ignore global and system Git
 configuration; a fixture tests a global URL rewrite. This does not establish
 isolation against all Git configuration, environment, or filesystem races.
+Before recording `backup-ready`, the prototype also runs Git's full object
+integrity check on the mirror. A fixture removes the backed-up tip object after
+clone and verifies refusal before source-ref mutation or marker creation.
 These markers do not prove crash or power-loss durability, complete backup object
 integrity, or any remote/publish behavior. This path remains non-wired.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease

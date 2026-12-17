@@ -125,6 +125,9 @@ func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDr
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("clone local backup (inspect destination before retry): %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	if _, err := git(backup, "--no-replace-objects", "fsck", "--full", "--no-reflogs"); err != nil {
+		return nil, fmt.Errorf("verify backup objects (inspect backup before retry): %w", err)
+	}
 	backupRefs, err := refFingerprint(backup)
 	if err != nil {
 		return nil, fmt.Errorf("inspect backup refs: %w", err)
