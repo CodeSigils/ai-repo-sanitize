@@ -375,6 +375,49 @@ func TestPreflightCommandNoAttributionAllUnchanged(t *testing.T) {
 	}
 }
 
+func TestPreflightCommandNoAttributionAllUnchangedText(t *testing.T) {
+	work := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q", "--initial-branch", "master")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "t@example.com")
+	git("config", "commit.gpgsign", "false")
+	git("commit", "--allow-empty", "-m", "root")
+	git("commit", "--allow-empty", "-m", "clean")
+
+	beforeMaster := strings.TrimSpace(string(mustGitOut(t, work, "rev-parse", "refs/heads/master")))
+
+	var out strings.Builder
+	code := runWithOutput([]string{"preflight", "--path", work, "--format", "text"}, &out)
+	if code != 0 {
+		t.Fatalf("exit=%d out=%s", code, out.String())
+	}
+	text := out.String()
+	for _, want := range []string{
+		"planned branches: 1",
+		"changed branches: 0",
+		"unchanged branches: 1",
+		"total updates: 1",
+		"ref scope: branches=1 tags=0 remotes=0 notes=0 replace=0 symbolic=0 other=0 unsupported=false",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in output:\n%s", want, text)
+		}
+	}
+
+	afterMaster := strings.TrimSpace(string(mustGitOut(t, work, "rev-parse", "refs/heads/master")))
+	if beforeMaster != afterMaster {
+		t.Fatalf("master changed: before=%s after=%s", beforeMaster, afterMaster)
+	}
+}
+
 func TestPreflightCommandFailsClosedOnBlockedGitEnv(t *testing.T) {
 	work := t.TempDir()
 	git := func(args ...string) {
