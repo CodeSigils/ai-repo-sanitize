@@ -711,6 +711,12 @@ it also reports whether Git sees worktree changes. Fixtures cover these states,
 invalid markers, and worktree mismatch without changing refs or markers. The
 observations are not atomic, do not inspect remote state, and do not authorize an
 automatic retry or restore.
+The separate internal `inspectLocalPublishRecovery` helper additionally requires
+an explicitly named local bare remote matching the recorded publish target and
+classifies its branch refs against the recorded lease plan. Disposable fixtures
+cover original, rewritten, mixed and diverged remote branches and reject an
+unrecorded target. It does not fetch, push, retry, inspect a hosted remote, or
+provide an atomic observation across local and remote repositories.
 `PlanPublishLease` (library-only, non-wired) computes a deterministic publish/lease
 dry-run plan from a `LocalApplyDryRun` plus an explicit caller-supplied observed-remote
 ref-state map (no network fetch, no push, no ref mutation). It fails closed unless the
@@ -766,6 +772,9 @@ use real remotes. Namespace creation, process interruption, configuration races,
 remote/network behavior, power-loss durability, and general ref coverage remain
 unproven; the unchanged-ref restriction is intentional until its lease behavior
 has a sound contract.
+The marker is local evidence, not an authenticated proof: this experiment does
+not independently reconstruct and verify the full rewritten commit mapping at
+publish time. It must not be used as a production publication authorization.
 Disposable two-branch fixtures also cover a successful publish and a race in a
 pre-push hook after remote ref advertisement: moving one remote branch causes
 the atomic push to fail without advancing the other branch. This does not prove

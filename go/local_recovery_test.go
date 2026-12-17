@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -95,5 +96,77 @@ func TestInspectLocalRewriteRecoveryRejectsWrongWorktree(t *testing.T) {
 	}
 	if _, err := inspectLocalRewriteRecovery(src, backup); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInspectLocalPublishRecoveryOriginalAndRewritten(t *testing.T) {
+	src, backup, remote, dryRun, plan := localPublishFixture(t, false)
+	if _, err := inspectLocalPublishRecovery(src, backup, remote); err == nil {
+		t.Fatal("expected refusal before publish-started marker")
+	}
+	canonicalSource, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalRemote, err := filepath.EvalSymlinks(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeState(backup, map[string]any{"phase": "publish-started", "work_dir": canonicalSource, "remote_dir": canonicalRemote, "entries": dryRun.Entries, "lease_plan": plan}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := inspectLocalPublishRecovery(src, backup, remote)
+	if err != nil || report.Local.LocalRefs != "rewritten" || report.RemoteBranches != "original" {
+		t.Fatalf("unexpected original remote: %+v, %v", report, err)
+	}
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": canonicalSource, "entries": dryRun.Entries}); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &output); err != nil {
+		t.Fatal(err)
+	}
+	report, err = inspectLocalPublishRecovery(src, backup, remote)
+	if err != nil || report.Local.LocalRefs != "rewritten" || report.RemoteBranches != "rewritten" {
+		t.Fatalf("unexpected rewritten remote: %+v, %v", report, err)
+	}
+	other := filepath.Join(t.TempDir(), "other.git")
+	runGit(t, filepath.Dir(other), "init", "--bare", "-q", other)
+	if _, err := inspectLocalPublishRecovery(src, backup, other); err == nil {
+		t.Fatal("expected remote identity refusal")
+	}
+}
+
+func TestInspectLocalPublishRecoveryMixedAndDiverged(t *testing.T) {
+	src, backup, remote, root, dryRun, plan, observed := multiLocalPublishFixture(t)
+	var output bytes.Buffer
+	if err := publishLocalLeasePlan(src, backup, remote, dryRun, plan, &output); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, remote, "update-ref", "refs/heads/side", observed["refs/heads/side"].OID)
+	report, err := inspectLocalPublishRecovery(src, backup, remote)
+	if err != nil || report.RemoteBranches != "mixed" {
+		t.Fatalf("expected mixed remote: %+v, %v", report, err)
+	}
+	runGit(t, remote, "update-ref", "refs/heads/side", root)
+	before, err := refFingerprint(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err = inspectLocalPublishRecovery(src, backup, remote)
+	if err != nil || report.RemoteBranches != "diverged" {
+		t.Fatalf("expected diverged remote: %+v, %v", report, err)
+	}
+	after, err := refFingerprint(remote)
+	if err != nil || !sameRefFingerprint(before, after) {
+		t.Fatalf("remote changed: %v", err)
+	}
+	afterMarker, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil || !bytes.Equal(marker, afterMarker) {
+		t.Fatalf("marker changed: %v", err)
 	}
 }

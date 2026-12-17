@@ -1,9 +1,11 @@
 package sanitize
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 )
 
@@ -13,6 +15,133 @@ type localRecoveryReport struct {
 	Phase         string
 	LocalRefs     string // matches-backup, original, rewritten, unchanged, mixed, or diverged
 	WorktreeDirty bool
+}
+
+type localPublishRecoveryReport struct {
+	Local          localRecoveryReport
+	RemoteBranches string // original, rewritten, mixed, or diverged
+}
+
+// inspectLocalPublishRecovery observes only an explicitly named local bare
+// remote. It does not fetch, push, retry, or establish an atomic snapshot.
+func inspectLocalPublishRecovery(sourceDir, backupDir, remoteDir string) (localPublishRecoveryReport, error) {
+	var report localPublishRecoveryReport
+	if !filepath.IsAbs(remoteDir) {
+		return report, fmt.Errorf("local remote path must be absolute")
+	}
+	backup, err := filepath.EvalSymlinks(backupDir)
+	if err != nil {
+		return report, err
+	}
+	remote, err := filepath.EvalSymlinks(remoteDir)
+	if err != nil {
+		return report, err
+	}
+	marker, err := readLocalPublishState(backup + ".rewrite-state.json")
+	if err != nil {
+		return report, fmt.Errorf("read recovery state: %w", err)
+	}
+	local, err := inspectLocalRewriteRecovery(sourceDir, backup)
+	if err != nil {
+		return report, err
+	}
+	var state struct {
+		Phase     string                  `json:"phase"`
+		RemoteDir string                  `json:"remote_dir"`
+		Entries   []LocalApplyDryRunEntry `json:"entries"`
+		LeasePlan PublishLeasePlan        `json:"lease_plan"`
+	}
+	if err := json.Unmarshal(marker, &state); err != nil {
+		return report, fmt.Errorf("parse recovery state: %w", err)
+	}
+	if (state.Phase != "publish-started" && state.Phase != "completed") || state.RemoteDir != remote {
+		return report, fmt.Errorf("recovery state does not match local publish target")
+	}
+	bare, err := git(remote, "rev-parse", "--is-bare-repository")
+	if err != nil || strings.TrimSpace(string(bare)) != "true" {
+		return report, fmt.Errorf("local remote must be a bare repository")
+	}
+	if err := requireSupportedObjectFormat(remote); err != nil {
+		return report, err
+	}
+	alternates, err := hasObjectAlternates(remote)
+	if err != nil {
+		return report, err
+	}
+	if alternates {
+		return report, fmt.Errorf("local remote object alternates are unsupported")
+	}
+	partial, err := hasPartialClone(remote)
+	if err != nil {
+		return report, err
+	}
+	if partial {
+		return report, fmt.Errorf("partial local remote is unsupported")
+	}
+	for _, other := range []string{sourceDir, backup} {
+		same, err := sameGitObjectStore(remote, other)
+		if err != nil {
+			return report, err
+		}
+		if same {
+			return report, fmt.Errorf("local remote must have an independent object store")
+		}
+	}
+	if _, err := git(remote, "--no-replace-objects", "fsck", "--full", "--no-reflogs"); err != nil {
+		return report, fmt.Errorf("verify local remote objects: %w", err)
+	}
+	backupRefs, err := ObserveLocalBranchRefs(backup)
+	if err != nil {
+		return report, err
+	}
+	plan, err := PlanPublishLease(LocalApplyDryRun{Entries: state.Entries}, backupRefs)
+	if err != nil || !reflect.DeepEqual(plan, state.LeasePlan) {
+		return report, fmt.Errorf("recovery lease plan does not match backup")
+	}
+	for _, entry := range plan.Entries {
+		if entry.Status != "changed" {
+			return report, fmt.Errorf("unchanged refs are unsupported in local publish recovery")
+		}
+	}
+	observed, err := ObserveLocalBranchRefs(remote)
+	if err != nil {
+		return report, err
+	}
+	currentMarker, err := readLocalPublishState(backup + ".rewrite-state.json")
+	if err != nil {
+		return report, err
+	}
+	if !bytes.Equal(marker, currentMarker) {
+		return report, fmt.Errorf("recovery state changed during inspection")
+	}
+	report.Local = local
+	if len(observed) != len(plan.Entries) {
+		report.RemoteBranches = "diverged"
+		return report, nil
+	}
+	allOld, allNew, allRecognized := true, true, true
+	for _, entry := range plan.Entries {
+		ref, ok := observed[entry.Ref]
+		if !ok || ref.Symref != "" {
+			report.RemoteBranches = "diverged"
+			return report, nil
+		}
+		old, new := ref.OID == entry.ExpectedRemoteOID, ref.OID == entry.NewTip
+		allOld = allOld && old
+		allNew = allNew && new
+		allRecognized = allRecognized && (old || new)
+	}
+	switch {
+	case allOld:
+		report.RemoteBranches = "original"
+	case allNew:
+		report.RemoteBranches = "rewritten"
+	case allRecognized:
+		report.RemoteBranches = "mixed"
+	default:
+		report.RemoteBranches = "diverged"
+	}
+	return report, nil
 }
 
 func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryReport, error) {
