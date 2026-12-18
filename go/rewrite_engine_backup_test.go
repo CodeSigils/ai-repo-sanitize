@@ -325,3 +325,94 @@ func TestRewriteBranchesAndTagsWithBackupRefusesSnapshotDriftDuringBackup(t *tes
 		t.Fatalf("unexpected state marker: %v", err)
 	}
 }
+
+func TestRewriteBranchesAndTagsWithBackupRecordsNewRefOutsideTransaction(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "rogue-created")
+	// Run the real ref transaction, then simulate a concurrent writer creating a
+	// new ref outside the transaction before post-verify observes the ref set.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nupdate=0\nstdin=0\nfor a in \"$@\"; do [ \"$a\" != update-ref ] || update=1; [ \"$a\" != --stdin ] || stdin=1; done\nif [ \"$update\" = 1 ] && [ \"$stdin\" = 1 ] && [ ! -f %s ]; then %s \"$@\"; : > %s; %s -C %s branch rogue-outside-tx HEAD; exit 0; fi\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil {
+		t.Fatalf("expected post-verify uncertainty error")
+	}
+	msg := err.Error()
+	for _, needle := range []string{"verify before retry", "new ref creation outside transaction"} {
+		if !strings.Contains(msg, needle) {
+			t.Fatalf("expected %q in error, got %v", needle, err)
+		}
+	}
+
+	backupRefs, err := refFingerprint(backup)
+	if err != nil || !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup changed: %v", err)
+	}
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := after["refs/heads/rogue-outside-tx"]; !ok {
+		t.Fatalf("fixture did not create rogue ref")
+	}
+	// Planned refs were applied by the transaction (rewritten) despite rogue ref.
+	entriesByRef := map[string]LocalApplyDryRunEntry{}
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v", err)
+	}
+	if state.Phase != "local-apply-started" || len(state.Entries) != len(before) {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	for _, e := range state.Entries {
+		entriesByRef[e.Ref] = e
+	}
+	for ref, b := range before {
+		e, ok := entriesByRef[ref]
+		a, aok := after[ref]
+		if !ok || !aok || e.OldTip != b.oid || e.NewTip != a.oid {
+			t.Fatalf("planned ref mismatch for %s: ok=%v entry=%+v after=%+v", ref, ok, e, after[ref])
+		}
+		if b.oid == a.oid {
+			t.Fatalf("expected rewritten planned ref %s to change", ref)
+		}
+	}
+
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	// Planned refs were applied but a rogue ref exists outside the plan; recovery
+	// must surface a non-clean state (diverged) rather than silent success.
+	if report.Phase != "local-apply-started" || report.LocalRefs != "diverged" {
+		t.Fatalf("expected local-apply-started/diverged recovery, got %+v", report)
+	}
+	if report.HeadState == "" {
+		t.Fatalf("expected head state in recovery report: %+v", report)
+	}
+}

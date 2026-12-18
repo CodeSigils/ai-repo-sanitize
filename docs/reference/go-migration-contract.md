@@ -166,14 +166,33 @@ happy path with local-only branch/tag plus recovery classification, existing
 marker/tmp-path refusal without mutation, uncertain ref-transaction outcome
 (backup preserved, `local-apply-started` marker recorded, recovery reports
 rewritten local refs), marker-write failure before apply (`backup-ready`
-only, source/backup refs unchanged), and source-ref snapshot drift detected
+only, source/backup refs unchanged), source-ref snapshot drift detected
 during backup creation (fake-git clone hook adds a source ref after clone;
-rewrite refused, no recovery marker written). This does not prove crash/power-loss
-durability, real-remote behavior, concurrent-writer safety, or all drift shapes.
+rewrite refused, no recovery marker written), and a new ref created outside
+the transaction after CAS apply (post-verify reports ref-set change /
+verify-before-retry uncertainty; backup preserved; `local-apply-started`
+marker preserved; recovery reports `local-apply-started`/`diverged`, not
+silent success). This does not prove crash/power-loss durability,
+real-remote behavior, concurrent-writer freeze, or all drift shapes.
+
+Composition boundary (not wired): `rewriteBranchesAndLightweightTagsWithBackup`
+currently provides local mirror backup, source-scope/clean-worktree/HEAD
+snapshot, backup-ready + local-apply-started + completed markers, CAS
+transaction over all in-scope branch/tag refs, post-verify, uncertainty
+reporting, and local branch+tag recovery inspection. It does **not** satisfy
+the supported `rewrite` flow: no remote URL/source-identity verification, no
+remote mirror backup source selection, no publish lease / `--push` / origin
+fetch+force-push / `--nudge-cache`, no annotated-tag preservation, no
+remotes/notes/replace/symbolic ref support, no integration with `Rewrite()`
+CLI/flags or the Python/filter-repo path, and no crash/power-loss or
+real-remote/network proof. Any future composition must preserve existing
+safety gates (Python/filter-repo canonical, explicit push authorization,
+remote-scope/publish-lease checks, backup identity checks, recovery markers)
+and must not widen supported behavior by implication.
 
 Still missing before any wiring/cutover consideration: crash/power-loss proof,
-real-remote/network proof, new-ref-creation freeze, broader concurrent-writer
-proof, and all migration completion gates.
+real-remote/network proof, broader concurrent-writer freeze/proof beyond
+post-verify detection, and all migration completion gates.
 
 ## Migration completion gates
 
