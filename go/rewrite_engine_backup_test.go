@@ -416,3 +416,86 @@ func TestRewriteBranchesAndTagsWithBackupRecordsNewRefOutsideTransaction(t *test
 		t.Fatalf("expected head state in recovery report: %+v", report)
 	}
 }
+
+func TestRewriteBranchesAndTagsWithBackupRefusesPlannedRefCASMismatch(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "moved")
+	// Before the CAS transaction runs, simulate a concurrent writer moving a
+	// planned ref. The transaction must fail (old SHA mismatch) and leave refs
+	// as the writer left them; backup and started-marker remain for recovery.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nupdate=0\nstdin=0\nfor a in \"$@\"; do [ \"$a\" != update-ref ] || update=1; [ \"$a\" != --stdin ] || stdin=1; done\nif [ \"$update\" = 1 ] && [ \"$stdin\" = 1 ] && [ ! -f %s ]; then\n  head=$(%s -C %s rev-parse HEAD)\n  tree=$(%s -C %s rev-parse HEAD^{tree})\n  rogue=$(%s -C %s commit-tree \"$tree\" -p \"$head\" -m \"rogue concurrent commit\")\n  %s -C %s update-ref refs/heads/master \"$rogue\"\n  : > %s\nfi\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(marker), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil {
+		t.Fatalf("expected CAS mismatch failure")
+	}
+	msg := err.Error()
+	for _, needle := range []string{"outcome uncertain", "verify before retry"} {
+		if !strings.Contains(msg, needle) {
+			t.Fatalf("expected %q in error, got %v", needle, err)
+		}
+	}
+
+	backupRefs, err := refFingerprint(backup)
+	if err != nil || !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup changed: %v", err)
+	}
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Writer moved master; CAS tx must not have applied rewritten tips.
+	if after["refs/heads/master"].oid == before["refs/heads/master"].oid {
+		t.Fatalf("fixture did not move master")
+	}
+	// Tag was in the same tx and should remain unchanged (atomic failure).
+	if after["refs/tags/root-tag"] != before["refs/tags/root-tag"] {
+		t.Fatalf("tag changed despite CAS failure: before=%+v after=%+v", before["refs/tags/root-tag"], after["refs/tags/root-tag"])
+	}
+	// Master is writer's value, not a rewritten value from our plan.
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v", err)
+	}
+	if state.Phase != "local-apply-started" || len(state.Entries) != len(before) {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	for _, e := range state.Entries {
+		if e.Ref == "refs/heads/master" && e.NewTip == after["refs/heads/master"].oid {
+			t.Fatalf("master was rewritten to planned tip despite CAS mismatch")
+		}
+	}
+
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	if report.Phase != "local-apply-started" || report.LocalRefs != "diverged" {
+		t.Fatalf("expected local-apply-started/diverged recovery, got %+v", report)
+	}
+}

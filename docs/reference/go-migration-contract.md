@@ -168,12 +168,17 @@ marker/tmp-path refusal without mutation, uncertain ref-transaction outcome
 rewritten local refs), marker-write failure before apply (`backup-ready`
 only, source/backup refs unchanged), source-ref snapshot drift detected
 during backup creation (fake-git clone hook adds a source ref after clone;
-rewrite refused, no recovery marker written), and a new ref created outside
-the transaction after CAS apply (post-verify reports ref-set change /
+rewrite refused, no recovery marker written), a new ref created outside the
+transaction after CAS apply (post-verify reports ref-set change /
 verify-before-retry uncertainty; backup preserved; `local-apply-started`
 marker preserved; recovery reports `local-apply-started`/`diverged`, not
-silent success). This does not prove crash/power-loss durability,
-real-remote behavior, concurrent-writer freeze, or all drift shapes.
+silent success), and a planned ref moved by a concurrent writer before the
+CAS transaction (transaction fails atomically with no partial apply; writer's
+ref value preserved; tag/other planned refs unchanged; backup preserved;
+`local-apply-started` marker preserved; recovery reports
+`local-apply-started`/`diverged`). This does not prove crash/power-loss
+durability, real-remote behavior, a write freeze/lock against concurrent
+writers, or all drift shapes.
 
 Composition boundary (not wired): `rewriteBranchesAndLightweightTagsWithBackup`
 currently provides local mirror backup, source-scope/clean-worktree/HEAD
@@ -191,8 +196,9 @@ remote-scope/publish-lease checks, backup identity checks, recovery markers)
 and must not widen supported behavior by implication.
 
 Still missing before any wiring/cutover consideration: crash/power-loss proof,
-real-remote/network proof, broader concurrent-writer freeze/proof beyond
-post-verify detection, and all migration completion gates.
+real-remote/network proof, no write freeze/lock against concurrent writers and
+no proof for other concurrent-writer/drift windows beyond the covered CAS-mismatch
+and post-verify new-ref cases, and all migration completion gates.
 
 ## Migration completion gates
 
