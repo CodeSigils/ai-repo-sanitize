@@ -77,8 +77,18 @@ func writeStateFile(backup string, fields map[string]any) error {
 		return err
 	}
 	b = append(b, '\n')
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write through symlink: %s", path)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("refusing to overwrite non-regular recovery marker: %s", path)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
@@ -169,6 +179,20 @@ func Rewrite(p Plan) (Report, error) {
 		}
 		backup, err := absolute(p.Backup)
 		if err != nil {
+			return r, err
+		}
+		state, err := statePath(backup)
+		if err != nil {
+			return r, err
+		}
+		if _, err := os.Lstat(state); err == nil {
+			return r, fmt.Errorf("rewrite recovery marker already exists: %s", state)
+		} else if !os.IsNotExist(err) {
+			return r, err
+		}
+		if _, err := os.Lstat(state + ".tmp"); err == nil {
+			return r, fmt.Errorf("rewrite recovery temporary file already exists: %s", state+".tmp")
+		} else if !os.IsNotExist(err) {
 			return r, err
 		}
 		if _, err := os.Lstat(backup); err == nil {

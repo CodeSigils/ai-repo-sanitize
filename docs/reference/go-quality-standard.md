@@ -19,6 +19,19 @@ design, a production cutover, or a release.
   verification, local mutation, and publication; do not describe an observed
   snapshot as an atomic namespace freeze. Follow the design's explicit lease,
   recovery, unsupported-repository, and signature policies.
+- Treat output writers, callbacks, and subprocesses as boundaries where observed
+  state can change. When a side effect depends on a snapshot, repeat applicable
+  checks after those calls and before mutation. For example,
+  `TestPublishLocalLeasePlanRejectsChangesDuringReport` injects ref and state
+  changes while the publish report is written. Rechecks narrow race windows;
+  they do not lock the observed state.
+- When a rewrite promises a backup, identify the refs and objects in its rewrite
+  scope, verify that the backup retains them, and bind the rewrite to that
+  snapshot. Test a local-only branch or tag and snapshot drift before rewrite.
+- Define ownership of recovery markers and temporary paths. Before initial
+  creation, refuse existing marker and temporary paths; create temporary files
+  exclusively and specify symlink handling. Distinguish initial creation from
+  authorized phase updates, and test that pre-existing files survive refusal.
 - Keep source and disposable staging object stores isolated and verify the
   boundary before writing. Do not silently drop unsupported object or ref
   shapes, metadata, or bytes. Record intentional oracle differences and limits
@@ -38,7 +51,9 @@ design, a production cutover, or a release.
   without relying on complete error-string equality unless it is contractual.
 - Check meaningful errors and short writes. Bound external input, memory,
   retries, and execution time where the operation requires it; document a bound
-  or an unresolved resource limit rather than silently truncating data.
+  or an unresolved resource limit rather than silently truncating data. Batch
+  readers must validate sizes before allocation; use evidence to choose limits
+  or a bounded streaming design rather than selecting arbitrary thresholds.
 - Propagate cancellation through long-running operations where appropriate and
   define its behavior at each side-effect boundary. A canceled subprocess may
   already have changed local or remote state; preserve recovery information and
@@ -59,6 +74,10 @@ design, a production cutover, or a release.
   local remotes, fake service interfaces, and failure injection. Assert both
   the intended effect and the absence of forbidden effects; test leases,
   interrupted operations, and uncertain outcomes where relevant.
+- For configuration-sensitive Git fetch or push changes, exercise relevant
+  settings that can widen effects, such as automatic tag following. Compare
+  the complete remote ref set before and after the operation, not only the
+  requested branch.
 - Make test prerequisites explicit and detectable rather than assuming a
   machine-specific path. Use deterministic failure injection and independent
   expected results where practical. Distinguish an unavailable prerequisite
@@ -76,14 +95,17 @@ design, a production cutover, or a release.
   Cross-compilation alone does not establish runtime behavior.
 - Before optimizing, measure representative synthetic histories and preserve
   baseline commands, input shapes, output equivalence, time, and memory.
-  Profile the observed bottleneck; retain the same safety and failure behavior
-  and remeasure after the change.
+  Include large objects and many-ref histories where relevant, and record peak
+  memory. Profile the observed bottleneck; retain the same safety and failure
+  behavior and remeasure after the change.
 
 ### Example: investigate a ref-transaction failure
 
 1. Record the exact commit and any uncommitted changes under review. Use an
    isolated review checkout for that snapshot, preserving the active worktree.
    Identify which changes the checkout contains before interpreting results.
+   Report whether checks ran against the committed tree, the worktree, or both,
+   and report failures even when the affected path is experimental.
 2. Create synthetic source and staging repositories with `t.TempDir()`. Use
    only disposable refs and local remotes; never inject failures into a real
    repository or remote.

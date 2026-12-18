@@ -359,13 +359,16 @@ func TestInitialMarkerWriteFailureRefusesBeforeRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup, Push: true})
-	if err == nil || report.Pushed || !strings.Contains(err.Error(), "phase backup-ready") {
+	if err == nil || report.Pushed || (!strings.Contains(err.Error(), "phase backup-ready") && !strings.Contains(err.Error(), "rewrite recovery temporary file already exists")) {
 		t.Fatalf("expected marker failure: report=%+v err=%v", report, err)
 	}
-	for _, repository := range []string{filepath.Join(work, ".git"), remote, backup} {
+	for _, repository := range []string{filepath.Join(work, ".git"), remote} {
 		if tip := runGit(t, root, "--git-dir", repository, "rev-parse", "refs/heads/master"); tip != original {
 			t.Fatalf("repository %s changed: %s", repository, tip)
 		}
+	}
+	if _, err := os.Lstat(backup); !os.IsNotExist(err) {
+		t.Fatalf("backup should not exist after preflight refusal: %v", err)
 	}
 	if info, err := os.Stat(temporaryMarker); err != nil || !info.IsDir() {
 		t.Fatalf("marker obstruction not preserved: %v", err)
