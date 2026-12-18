@@ -188,3 +188,40 @@ func TestInspectLocalPublishRecoveryMixedAndDiverged(t *testing.T) {
 		t.Fatalf("marker changed: %v", err)
 	}
 }
+
+func TestInspectLocalRewriteRecoveryReportsLockWhenStateMissing(t *testing.T) {
+	src, backup, _, _, _, _, _ := multiLocalPublishFixture(t)
+	lock := rewriteLockPath(backup)
+	if err := os.WriteFile(lock, []byte(`{"version":1,"source_dir":"`+src+`","backup_dir":"`+backup+`","head_ref":"refs/heads/master"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(backup + ".rewrite-state.json"); err != nil {
+		t.Fatal(err)
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("expected lock-only report, got error: %v", err)
+	}
+	if !report.LockPresent || report.LockGuidance == "" || report.Phase != "lock-held-state-missing" {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if report.LocalRefs != "unknown" || report.HeadState != "unknown" {
+		t.Fatalf("expected unknown refs/head: %+v", report)
+	}
+	if report.LockMetadataError == "" {
+		t.Fatalf("expected state read error detail: %+v", report)
+	}
+	if err := os.WriteFile(backup+".rewrite-state.json", []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err = inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("expected lock-only unreadable report, got error: %v", err)
+	}
+	if report.Phase != "lock-held-state-unreadable" || !report.LockPresent || report.LockGuidance == "" {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if report.LockMetadataError == "" {
+		t.Fatalf("expected parse error detail: %+v", report)
+	}
+}

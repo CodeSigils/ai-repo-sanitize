@@ -215,6 +215,16 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 	}
 	data, err := readLocalPublishState(backup + ".rewrite-state.json")
 	if err != nil {
+		if report.LockPresent {
+			report.Phase = "lock-held-state-missing"
+			report.LocalRefs = "unknown"
+			report.HeadState = "unknown"
+			if report.LockMetadataError != "" {
+				report.LockMetadataError += "; "
+			}
+			report.LockMetadataError += fmt.Sprintf("read recovery state: %v", err)
+			return report, nil
+		}
 		return report, fmt.Errorf("read recovery state: %w", err)
 	}
 	var state struct {
@@ -224,6 +234,16 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 		Entries []LocalApplyDryRunEntry `json:"entries"`
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
+		if report.LockPresent {
+			report.Phase = "lock-held-state-unreadable"
+			report.LocalRefs = "unknown"
+			report.HeadState = "unknown"
+			if report.LockMetadataError != "" {
+				report.LockMetadataError += "; "
+			}
+			report.LockMetadataError += fmt.Sprintf("parse recovery state: %v", err)
+			return report, nil
+		}
 		return report, fmt.Errorf("parse recovery state: %w", err)
 	}
 	switch state.Phase {
