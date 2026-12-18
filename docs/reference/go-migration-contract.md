@@ -195,6 +195,29 @@ safety gates (Python/filter-repo canonical, explicit push authorization,
 remote-scope/publish-lease checks, backup identity checks, recovery markers)
 and must not widen supported behavior by implication.
 
+Composition readiness checklist (experimental; no supported-flow integration):
+- **Keep Python/filter-repo canonical**: no CLI flag, default path, or
+  `Rewrite()` routing selects the Go engine; differential evidence remains
+  oracle-based against Python.
+- **Local-only scope first**: any diagnostic surface must be explicitly
+  non-default, refuse remotes/notes/replace/symbolic/annotated-tag refs and
+  unsupported shapes, and state "disposable local repo / no push" in output.
+- **Preserve backup/identity gates**: require explicit backup path outside
+  source, mirror backup from verified source identity, refuse existing
+  backup/state/tmp paths, and keep backup-ready/started/completed markers.
+- **Preserve publish gates before any remote use**: remote URL +
+  source-identity verification, fetch/lease (`PlanPublishLease` or stricter
+  branch+tag lease with explicit design), explicit `--push` equivalent,
+  per-ref force-with-lease from observed remote tips, and no concurrent-writer
+  bypass claims.
+- **Recovery remains inspect-before-retry**: uncertainty errors and markers
+  must keep reporting "verify before retry"; do not auto-retry mutating ref
+  updates after uncertain tx/post-verify failure.
+- **Evidence required before wiring**: crash/power-loss/interruption
+  durability proof, authorized disposable real-remote/network proof, and
+  differential parity for every supported shape being composed (including
+  annotated tags/remotes/notes/replace where claimed).
+
 Still missing before any wiring/cutover consideration: crash/power-loss proof,
 real-remote/network proof, no write freeze/lock against concurrent writers and
 no proof for other concurrent-writer/drift windows beyond the covered CAS-mismatch
