@@ -196,6 +196,12 @@ This does not prove crash/power-loss/fsync durability, deterministic
 mid-window timing, object-store corruption, real-remote behavior, a write
 freeze/lock against concurrent writers, or all drift shapes.
 
+Concurrency / write-freeze boundary (not implemented):
+
+- The engine does **not** take a repository write lock or otherwise freeze concurrent writers. Current safety relies on precondition snapshots, CAS ref updates (`old` value required for planned ref changes), full in-scope post-verify, and uncertainty reporting that requires inspection before retry.
+- Covered evidence is bounded: planned-ref CAS mismatch is refused/fails closed with uncertainty and no partial planned-transaction apply; a new ref created outside the CAS transaction is detected post-verify and reported as uncertainty with diverged recovery evidence. Other concurrent-writer/drift windows (delete/type-change/race during planning, object-store races, pack/gc interactions, external worktree/ref mutation not covered by preconditions) are not proven safe.
+- Any future composition that needs stronger guarantees must design and prove a freeze/lock strategy (or equivalent admissibility gate) without weakening existing CAS/post-verify/inspect-before-retry behavior. Absence of this design/implementation is a migration blocker, not an accepted limitation for cutover.
+
 Composition boundary (not wired): `rewriteBranchesAndLightweightTagsWithBackup`
 currently provides local mirror backup, source-scope/clean-worktree/HEAD
 snapshot, backup-ready + local-apply-started + completed markers, CAS
