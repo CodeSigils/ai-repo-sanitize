@@ -224,6 +224,49 @@ Composition readiness checklist (experimental; no supported-flow integration):
   differential parity for every supported shape being composed (including
   annotated tags/remotes/notes/replace where claimed).
 
+### Manual evidence runbook (not executed; authorized disposable runs only)
+
+These are proposed evidence passes only. Do not run them against real histories,
+production remotes, or non-disposable repositories. Do not wire the Go engine
+into `Rewrite()`/CLI because a runbook exists.
+
+1. **Interruption/crash durability (disposable local repo)**
+   - Fixture: disposable repo with multiple branches, merge, lightweight tags,
+     tag-only ancestor, and known attribution.
+   - Run: execute backup-wrapped branch+tag rewrite under a controlled fault
+     injector (kill/signal/power-loss simulation) at phases: before backup-ready
+     marker, after backup-ready before started marker, after started marker
+     before tx, during/around tx uncertainty window, and after tx before
+     completed marker.
+   - Evidence to capture: exit/result, source refs, backup refs, marker phase,
+     `inspectLocalRewriteRecovery` output, and whether refs/history match
+     original or fully rewritten graph (no silent partial mixed state without a
+     marker/uncertainty signal).
+   - Pass criteria: no unmarked mixed outcome; backup remains valid; recovery
+     report is actionable; no ref mutation before started-marker boundary except
+     explicitly documented transfer-object presence.
+
+2. **Authorized disposable real-remote/network proof (no production remote)**
+   - Fixture: disposable local source + disposable remote mirror (local file
+     remote or authorized throwaway host) with matching source identity; no
+     `--push` to real remotes.
+   - Run: backup from remote source identity, local rewrite, then a deliberately
+     scoped publish simulation using existing publish-lease safety path (not the
+     non-wired engine) or a separate design proving the composed path.
+   - Evidence to capture: remote URL/source-identity checks, lease observation,
+     push refusal on drift, successful push only with explicit authorization and
+     lease, and remote unchanged on failures.
+   - Pass criteria: no remote mutation without explicit push path + verified
+     lease; failures leave remote unchanged or report ambiguous outcome with
+     inspect-before-retry evidence.
+
+3. **Concurrent-writer/drift window proof (bounded)**
+   - Extend deterministic fault injection for any remaining window not covered
+     by CAS-mismatch/post-verify-new-ref cases (e.g. ref deletion/target-type
+     change during apply window) using disposable repos/fake git.
+   - Pass criteria: fail closed or report uncertainty with preserved evidence;
+     never silent success.
+
 Still missing before any wiring/cutover consideration: crash/power-loss proof,
 real-remote/network proof, no write freeze/lock against concurrent writers and
 no proof for other concurrent-writer/drift windows beyond the covered CAS-mismatch
