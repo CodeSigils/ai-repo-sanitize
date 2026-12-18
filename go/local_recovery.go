@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -18,6 +19,8 @@ type localRecoveryReport struct {
 	LocalRefs     string // matches-backup, original, rewritten, unchanged, mixed, or diverged
 	HeadState     string // matches, changed, or detached
 	WorktreeDirty bool
+	LockPresent   bool
+	LockPath      string
 }
 
 type localPublishRecoveryReport struct {
@@ -158,6 +161,13 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 	backup, err := filepath.EvalSymlinks(backupDir)
 	if err != nil {
 		return report, fmt.Errorf("resolve backup: %w", err)
+	}
+	lockPath := rewriteLockPath(backup)
+	report.LockPath = lockPath
+	if _, err := os.Lstat(lockPath); err == nil {
+		report.LockPresent = true
+	} else if !os.IsNotExist(err) {
+		return report, fmt.Errorf("inspect rewrite lock: %w", err)
 	}
 	bare, err := git(backup, "rev-parse", "--is-bare-repository")
 	if err != nil || strings.TrimSpace(string(bare)) != "true" {

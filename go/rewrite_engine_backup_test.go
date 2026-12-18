@@ -1155,3 +1155,153 @@ func TestRewriteBranchesAndTagsWithBackupInterruptionDuringRefTransaction(t *tes
 		t.Fatalf("recovery=%+v want rewritten for fully applied source", rep)
 	}
 }
+
+func TestRewriteBranchesAndTagsWithBackupRefusesExistingLock(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	lockPath := rewriteLockPath(backup)
+	if err := os.WriteFile(lockPath, []byte("{\"version\":1}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || (!strings.Contains(err.Error(), "rewrite lock already exists") && !strings.Contains(err.Error(), "recovery state already exists")) {
+		t.Fatalf("expected lock refusal, got %v", err)
+	}
+	after, err := refFingerprint(src)
+	if err != nil || !sameRefFingerprint(before, after) {
+		t.Fatalf("source refs changed: %v", err)
+	}
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatalf("backup should not exist, stat err=%v", err)
+	}
+	if _, err := os.Stat(backup + ".rewrite-state.json"); !os.IsNotExist(err) {
+		t.Fatalf("state marker should not exist, stat err=%v", err)
+	}
+	b, err := os.ReadFile(lockPath)
+	if err != nil || string(b) != "{\"version\":1}\n" {
+		t.Fatalf("lock file changed: err=%v body=%q", err, string(b))
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupLockLifecycleOnSuccess(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	lockPath := rewriteLockPath(backup)
+	_, err := rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("lock should be removed on completed success, stat err=%v", err)
+	}
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase    string          `json:"phase"`
+		LockPath string          `json:"lock_path"`
+		Lock     rewriteLockInfo `json:"lock"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Phase != "completed" || state.LockPath != lockPath {
+		t.Fatalf("unexpected state lock metadata: %+v", state)
+	}
+	if state.Lock.SourceDir == "" || state.Lock.BackupDir != backup || state.Lock.HeadRef != "refs/heads/master" {
+		t.Fatalf("unexpected lock metadata: %+v", state.Lock)
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.LockPresent || report.LockPath != lockPath {
+		t.Fatalf("recovery should report no lock: %+v", report)
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupUncertainApplyKeepsLock(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	lockPath := rewriteLockPath(backup)
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "failed")
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nupdate=0\nstdin=0\nfor a in \"$@\"; do [ \"$a\" != update-ref ] || update=1; [ \"$a\" != --stdin ] || stdin=1; done\nif [ \"$update\" = 1 ] && [ \"$stdin\" = 1 ] && [ ! -f %s ]; then : > %s; echo injected tx failure >&2; exit 23; fi\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || !strings.Contains(err.Error(), "outcome uncertain") {
+		t.Fatalf("expected uncertain failure, got %v", err)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("lock should remain after uncertain apply: %v", err)
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.LockPresent || report.LockPath != lockPath {
+		t.Fatalf("recovery should report lock present: %+v", report)
+	}
+	if report.Phase != "local-apply-started" {
+		t.Fatalf("unexpected phase: %+v", report)
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupReleasesLockOnPreMutationFailure(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	lockPath := rewriteLockPath(backup)
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// Fail clone (backup creation) before backup-ready marker and before any
+	// source ref mutation. Lock must not be left behind.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nif [ \"${1:-}\" = \"-c\" ] && [ \"${3:-}\" = \"clone\" ]; then echo injected clone failure >&2; exit 17; fi\nexec %s \"$@\"\n", strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || !strings.Contains(err.Error(), "clone local backup") {
+		t.Fatalf("expected clone failure, got %v", err)
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("lock should be released on pre-mutation failure, stat err=%v", err)
+	}
+}

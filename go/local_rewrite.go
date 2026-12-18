@@ -1,12 +1,80 @@
 package sanitize
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+type rewriteLockInfo struct {
+	Version   int    `json:"version"`
+	SourceDir string `json:"source_dir"`
+	BackupDir string `json:"backup_dir"`
+	HeadRef   string `json:"head_ref"`
+	PID       int    `json:"pid"`
+	Host      string `json:"host"`
+	CreatedAt string `json:"created_at"`
+}
+
+func rewriteLockPath(backup string) string {
+	return backup + ".rewrite.lock"
+}
+
+func acquireRewriteLock(lockPath string, info rewriteLockInfo) error {
+	b, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	f, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("rewrite lock already exists (inspect before retry): %s", lockPath)
+		}
+		return fmt.Errorf("create rewrite lock: %w", err)
+	}
+	_, writeErr := f.Write(b)
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if writeErr != nil || syncErr != nil || closeErr != nil {
+		_ = os.Remove(lockPath)
+		if writeErr != nil {
+			return fmt.Errorf("write rewrite lock: %w", writeErr)
+		}
+		if syncErr != nil {
+			return fmt.Errorf("sync rewrite lock: %w", syncErr)
+		}
+		return fmt.Errorf("close rewrite lock: %w", closeErr)
+	}
+	d, err := os.Open(filepath.Dir(lockPath))
+	if err != nil {
+		_ = os.Remove(lockPath)
+		return fmt.Errorf("open lock dir: %w", err)
+	}
+	syncErr = d.Sync()
+	closeErr = d.Close()
+	if syncErr != nil {
+		_ = os.Remove(lockPath)
+		return fmt.Errorf("sync lock dir: %w", syncErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(lockPath)
+		return fmt.Errorf("close lock dir: %w", closeErr)
+	}
+	return nil
+}
+
+func releaseRewriteLock(lockPath string) error {
+	if err := os.Remove(lockPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove rewrite lock: %w", err)
+	}
+	return nil
+}
 
 // rewriteLocalBranches composes the experimental branch-only staging and local
 // apply path. It does not create a backup, publish, or provide crash recovery;
@@ -229,13 +297,35 @@ func rewriteBranchesAndLightweightTagsWithBackupWithHook(sourceDir, backupDir st
 	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return RewriteEngineResult{}, fmt.Errorf("backup must be outside source worktree")
 	}
-	for _, path := range []string{backup, backup + ".rewrite-state.json", backup + ".rewrite-state.json.tmp"} {
+	lockPath := rewriteLockPath(backup)
+	for _, path := range []string{backup, backup + ".rewrite-state.json", backup + ".rewrite-state.json.tmp", lockPath} {
 		if _, err := os.Lstat(path); err == nil {
 			return RewriteEngineResult{}, fmt.Errorf("backup or recovery state already exists: %s", path)
 		} else if !os.IsNotExist(err) {
 			return RewriteEngineResult{}, err
 		}
 	}
+	host, _ := os.Hostname()
+	lock := rewriteLockInfo{
+		Version:   1,
+		SourceDir: source,
+		BackupDir: backup,
+		HeadRef:   head,
+		PID:       os.Getpid(),
+		Host:      host,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if err := acquireRewriteLock(lockPath, lock); err != nil {
+		return RewriteEngineResult{}, err
+	}
+	started := false
+	completed := false
+	defer func() {
+		if started && !completed {
+			return
+		}
+		_ = releaseRewriteLock(lockPath)
+	}()
 	before, err := refFingerprint(source)
 	if err != nil {
 		return RewriteEngineResult{}, err
@@ -281,9 +371,11 @@ func rewriteBranchesAndLightweightTagsWithBackupWithHook(sourceDir, backupDir st
 	if err := requireHeadSnapshot(backup, head); err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("backup HEAD does not match source: %w", err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": source, "head_ref": head}); err != nil {
+	lockMeta := map[string]any{"lock_path": lockPath, "lock": lock}
+	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": source, "head_ref": head, "lock_path": lockPath, "lock": lock}); err != nil {
 		return RewriteEngineResult{}, err
 	}
+	_ = lockMeta
 	staging, err := os.MkdirTemp("", "ai-repo-sanitize-local-bt-rewrite-*")
 	if err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("create temp staging dir: %w", err)
@@ -293,9 +385,10 @@ func rewriteBranchesAndLightweightTagsWithBackupWithHook(sourceDir, backupDir st
 	var entries []LocalApplyDryRunEntry
 	res, err := applyBranchAndLightweightTagRewriteToSourceWithHook(source, staging, func(planned []LocalApplyDryRunEntry, result RewriteEngineResult) error {
 		entries = planned
-		if err := writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "head_ref": head, "entries": planned}); err != nil {
+		if err := writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "head_ref": head, "entries": planned, "lock_path": lockPath, "lock": lock}); err != nil {
 			return err
 		}
+		started = true
 		if beforeApply != nil {
 			return beforeApply(planned, result)
 		}
@@ -304,7 +397,11 @@ func rewriteBranchesAndLightweightTagsWithBackupWithHook(sourceDir, backupDir st
 	if err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("local rewrite failed; inspect backup, worktree and refs before retrying: %w", err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "head_ref": head, "entries": entries}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "head_ref": head, "entries": entries, "lock_path": lockPath, "lock": lock}); err != nil {
+		return RewriteEngineResult{}, err
+	}
+	completed = true
+	if err := releaseRewriteLock(lockPath); err != nil {
 		return RewriteEngineResult{}, err
 	}
 	return res, nil
