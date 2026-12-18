@@ -176,9 +176,12 @@ silent success), a planned ref moved by a concurrent writer before the
 CAS transaction (transaction fails atomically with no partial apply; writer's
 ref value preserved; tag/other planned refs unchanged; backup preserved;
 `local-apply-started` marker preserved; recovery reports
-`local-apply-started`/`diverged`), and object-transfer failure after the
+`local-apply-started`/`diverged`), object-transfer failure after the
 `local-apply-started` marker but before ref mutation (source/backup refs
 unchanged; started marker preserved; recovery reports
+`local-apply-started`/`original`), and ref-transaction command failure
+without applying the transaction (conservative uncertain outcome; source/
+backup refs unchanged; started marker preserved; recovery reports
 `local-apply-started`/`original`). This does not prove crash/power-loss
 durability, real-remote behavior, a write freeze/lock against concurrent
 writers, or all drift shapes.

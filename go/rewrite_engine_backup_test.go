@@ -559,3 +559,64 @@ func TestRewriteBranchesAndTagsWithBackupObjectTransferFailureKeepsOriginalRefs(
 		t.Fatalf("expected local-apply-started/original recovery, got %+v", report)
 	}
 }
+
+func TestRewriteBranchesAndTagsWithBackupTxFailureBeforeApplyKeepsOriginalRefs(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "failed")
+	// Fail the ref transaction command without running it. The wrapper must treat
+	// this as uncertain (command failed) while leaving refs untouched.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nupdate=0\nstdin=0\nfor a in \"$@\"; do [ \"$a\" != update-ref ] || update=1; [ \"$a\" != --stdin ] || stdin=1; done\nif [ \"$update\" = 1 ] && [ \"$stdin\" = 1 ] && [ ! -f %s ]; then : > %s; echo injected tx failure >&2; exit 23; fi\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || !strings.Contains(err.Error(), "outcome uncertain") {
+		t.Fatalf("expected uncertain outcome, got %v", err)
+	}
+	after, err := refFingerprint(src)
+	if err != nil || !sameRefFingerprint(before, after) {
+		t.Fatalf("source refs changed when tx was not executed: %v", err)
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil || !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup changed: %v", err)
+	}
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v", err)
+	}
+	if state.Phase != "local-apply-started" || len(state.Entries) != len(before) {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	// Conservative uncertainty: command failed before tx ran, refs remain original.
+	if report.Phase != "local-apply-started" || report.LocalRefs != "original" {
+		t.Fatalf("expected local-apply-started/original recovery, got %+v", report)
+	}
+}
