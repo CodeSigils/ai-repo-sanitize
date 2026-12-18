@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRewriteBranchesAndTagsWithBackupHappyPathAndRecovery(t *testing.T) {
@@ -618,5 +619,131 @@ func TestRewriteBranchesAndTagsWithBackupTxFailureBeforeApplyKeepsOriginalRefs(t
 	// Conservative uncertainty: command failed before tx ran, refs remain original.
 	if report.Phase != "local-apply-started" || report.LocalRefs != "original" {
 		t.Fatalf("expected local-apply-started/original recovery, got %+v", report)
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupInterruptionAfterStartedMarker(t *testing.T) {
+	// Bounded interruption evidence (not power-loss/fsync durability): kill the
+	// helper process after local-apply-started marker is durably written but
+	// before apply/transaction completes. The hook runs before object transfer and
+	// ref mutation, so source refs must remain original; backup remains valid and
+	// recovery must report the started marker with inspect-before-retry state.
+	if os.Getenv("AI_REPO_SANITIZE_BT_BACKUP_HELPER") == "1" {
+		source := os.Getenv("AI_REPO_SANITIZE_BT_SOURCE")
+		backup := os.Getenv("AI_REPO_SANITIZE_BT_BACKUP")
+		ready := os.Getenv("AI_REPO_SANITIZE_BT_READY")
+		_, err := rewriteBranchesAndLightweightTagsWithBackupWithHook(source, backup, func([]LocalApplyDryRunEntry, RewriteEngineResult) error {
+			if err := os.WriteFile(ready, []byte("ready\n"), 0o644); err != nil {
+				return err
+			}
+			time.Sleep(30 * time.Second)
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := t.TempDir()
+	runGit(t, source, "init")
+	runGit(t, source, "config", "user.name", "Test")
+	runGit(t, source, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(source, "f.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, source, "add", "f.txt")
+	runGit(t, source, "commit", "-m", "subject\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, source, "tag", "v1")
+	runGit(t, source, "checkout", "-b", "feature")
+	if err := os.WriteFile(filepath.Join(source, "f.txt"), []byte("feature\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, source, "commit", "-am", "feature tip")
+	runGit(t, source, "checkout", "master")
+	before, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	backup := filepath.Join(t.TempDir(), "mirror.git")
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := exec.Command(exe, "-test.run=TestRewriteBranchesAndTagsWithBackupInterruptionAfterStartedMarker$", "-test.count=1")
+	cmd.Env = append(os.Environ(),
+		"AI_REPO_SANITIZE_BT_BACKUP_HELPER=1",
+		"AI_REPO_SANITIZE_BT_SOURCE="+source,
+		"AI_REPO_SANITIZE_BT_BACKUP="+backup,
+		"AI_REPO_SANITIZE_BT_READY="+ready,
+	)
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("helper did not reach ready state: %v\n%s", err, out.String())
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatalf("read state after interruption: %v\n%s", err, out.String())
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v\n%s", err, out.String())
+	}
+	if state.Phase != "local-apply-started" {
+		t.Fatalf("state phase=%q want local-apply-started\n%s", state.Phase, out.String())
+	}
+	if len(state.Entries) == 0 {
+		t.Fatalf("expected planned entries in started marker\n%s", out.String())
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup refs changed after interrupted run")
+	}
+	sourceRefs, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, sourceRefs) {
+		t.Fatalf("source refs changed before apply (hook is pre-mutation): before=%v after=%v", before, sourceRefs)
+	}
+	rep, err := inspectLocalRewriteRecovery(source, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v (source refs=%v backup refs=%v)", err, sourceRefs, backupRefs)
+	}
+	if rep.Phase != "local-apply-started" {
+		t.Fatalf("recovery phase=%q want local-apply-started", rep.Phase)
+	}
+	if rep.LocalRefs != "original" {
+		t.Fatalf("recovery local refs=%q want original (interrupted before mutation)", rep.LocalRefs)
 	}
 }

@@ -185,6 +185,10 @@ func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDr
 // local apply but does not publish, establish crash/power-loss recovery, or wire
 // the engine into the CLI.
 func rewriteBranchesAndLightweightTagsWithBackup(sourceDir, backupDir string) (RewriteEngineResult, error) {
+	return rewriteBranchesAndLightweightTagsWithBackupWithHook(sourceDir, backupDir, nil)
+}
+
+func rewriteBranchesAndLightweightTagsWithBackupWithHook(sourceDir, backupDir string, beforeApply BranchTagRewriteBeforeApply) (RewriteEngineResult, error) {
 	if err := requireIsolatedStagingEnvironment(); err != nil {
 		return RewriteEngineResult{}, err
 	}
@@ -287,9 +291,15 @@ func rewriteBranchesAndLightweightTagsWithBackup(sourceDir, backupDir string) (R
 	defer os.RemoveAll(staging)
 
 	var entries []LocalApplyDryRunEntry
-	res, err := applyBranchAndLightweightTagRewriteToSourceWithHook(source, staging, func(planned []LocalApplyDryRunEntry, _ RewriteEngineResult) error {
+	res, err := applyBranchAndLightweightTagRewriteToSourceWithHook(source, staging, func(planned []LocalApplyDryRunEntry, result RewriteEngineResult) error {
 		entries = planned
-		return writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "head_ref": head, "entries": planned})
+		if err := writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "head_ref": head, "entries": planned}); err != nil {
+			return err
+		}
+		if beforeApply != nil {
+			return beforeApply(planned, result)
+		}
+		return nil
 	})
 	if err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("local rewrite failed; inspect backup, worktree and refs before retrying: %w", err)
