@@ -102,6 +102,20 @@ func planStagingBranchApply(sourceDir, stagingDir string, results []StagingRewri
 //   - on transaction/post-apply verification failure, refs may already have changed;
 //     callers must not retry blindly without inspection
 func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo) error {
+	head, err := localHeadRef(sourceDir)
+	if err != nil {
+		return err
+	}
+	return applyStagingRewriteForHead(sourceDir, stagingDir, results, beforeRefs, head)
+}
+
+func applyStagingRewriteForHead(sourceDir, stagingDir string, results []StagingRewriteResult, beforeRefs map[string]refInfo, head string) error {
+	if err := requireHeadInSnapshot(head, beforeRefs); err != nil {
+		return err
+	}
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
+		return err
+	}
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return err
 	}
@@ -148,9 +162,15 @@ func applyStagingRewriteToSourceBranches(sourceDir, stagingDir string, results [
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return fmt.Errorf("worktree changed before ref transaction (objects may have been transferred; refs were not updated): %w", err)
 	}
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
+		return fmt.Errorf("HEAD changed before ref transaction (objects may have been transferred; refs were not updated): %w", err)
+	}
 
 	if err := atomicUpdateRefs(sourceDir, updates); err != nil {
 		return err
+	}
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
+		return fmt.Errorf("post-apply HEAD verification failed (refs may have changed; verify before retry): %w; updates=%s", err, formatRefUpdates(updates))
 	}
 
 	// Post-verify: source refs now match new tips. Failure here means refs may
@@ -446,8 +466,15 @@ func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) 
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return LocalApplyPreflight{}, err
 	}
+	head, err := localHeadRef(sourceDir)
+	if err != nil {
+		return LocalApplyPreflight{}, err
+	}
 	before, err := refFingerprint(sourceDir)
 	if err != nil {
+		return LocalApplyPreflight{}, err
+	}
+	if err := requireHeadInSnapshot(head, before); err != nil {
 		return LocalApplyPreflight{}, err
 	}
 	stagingDir, err := os.MkdirTemp("", "ai-repo-sanitize-preflight-*")
@@ -466,6 +493,9 @@ func PreflightLocalBranchRewrite(sourceDir string) (LocalApplyPreflight, error) 
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return LocalApplyPreflight{}, fmt.Errorf("worktree changed during preflight: %w", err)
 	}
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
+		return LocalApplyPreflight{}, fmt.Errorf("HEAD changed during preflight: %w", err)
+	}
 	return plan, nil
 }
 
@@ -481,8 +511,15 @@ func PreflightLocalBranchRewriteDryRun(sourceDir string) (LocalApplyDryRun, erro
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return LocalApplyDryRun{}, err
 	}
+	head, err := localHeadRef(sourceDir)
+	if err != nil {
+		return LocalApplyDryRun{}, err
+	}
 	before, err := refFingerprint(sourceDir)
 	if err != nil {
+		return LocalApplyDryRun{}, err
+	}
+	if err := requireHeadInSnapshot(head, before); err != nil {
 		return LocalApplyDryRun{}, err
 	}
 	stagingDir, err := os.MkdirTemp("", "ai-repo-sanitize-preflight-*")
@@ -500,6 +537,9 @@ func PreflightLocalBranchRewriteDryRun(sourceDir string) (LocalApplyDryRun, erro
 	}
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return LocalApplyDryRun{}, fmt.Errorf("worktree changed during preflight: %w", err)
+	}
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
+		return LocalApplyDryRun{}, fmt.Errorf("HEAD changed during preflight: %w", err)
 	}
 	return plan, nil
 }

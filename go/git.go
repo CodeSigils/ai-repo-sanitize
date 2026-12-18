@@ -148,6 +148,37 @@ func requireCleanWorktree(dir string) error {
 	return nil
 }
 
+func localHeadRef(dir string) (string, error) {
+	out, err := git(dir, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("cannot determine attached HEAD: %w", err)
+	}
+	ref := strings.TrimSuffix(string(out), "\n")
+	if !validBranchRef(ref) {
+		return "", fmt.Errorf("HEAD does not reference a supported local branch")
+	}
+	return ref, nil
+}
+
+func requireHeadSnapshot(dir, expected string) error {
+	current, err := localHeadRef(dir)
+	if err != nil {
+		return err
+	}
+	if current != expected {
+		return fmt.Errorf("HEAD changed: expected %s, got %s", expected, current)
+	}
+	return nil
+}
+
+func requireHeadInSnapshot(head string, refs map[string]refInfo) error {
+	ref, ok := refs[head]
+	if !ok || ref.symref != "" || !validLeaseOID(ref.oid) {
+		return fmt.Errorf("HEAD branch is absent or unsupported in ref snapshot: %s", head)
+	}
+	return nil
+}
+
 func requireRepo(dir string) error {
 	out, err := git(dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(string(out)) != "true" {

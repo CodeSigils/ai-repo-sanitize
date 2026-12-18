@@ -24,14 +24,21 @@ func rewriteLocalBranches(sourceDir string) ([]LocalApplyDryRunEntry, error) {
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return nil, err
 	}
+	head, err := localHeadRef(sourceDir)
+	if err != nil {
+		return nil, err
+	}
 	before, err := refFingerprint(sourceDir)
 	if err != nil {
 		return nil, err
 	}
-	return rewriteLocalBranchesFromSnapshot(sourceDir, before, nil)
+	if err := requireHeadInSnapshot(head, before); err != nil {
+		return nil, err
+	}
+	return rewriteLocalBranchesFromSnapshot(sourceDir, before, head, nil)
 }
 
-func rewriteLocalBranchesFromSnapshot(sourceDir string, before map[string]refInfo, beforeApply func([]LocalApplyDryRunEntry, []RewriteMapEntry) error) ([]LocalApplyDryRunEntry, error) {
+func rewriteLocalBranchesFromSnapshot(sourceDir string, before map[string]refInfo, head string, beforeApply func([]LocalApplyDryRunEntry, []RewriteMapEntry) error) ([]LocalApplyDryRunEntry, error) {
 	staging, err := os.MkdirTemp("", "ai-repo-sanitize-local-rewrite-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp staging dir: %w", err)
@@ -45,12 +52,15 @@ func rewriteLocalBranchesFromSnapshot(sourceDir string, before map[string]refInf
 	if err != nil {
 		return nil, err
 	}
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
+		return nil, fmt.Errorf("HEAD changed during rewrite planning: %w", err)
+	}
 	if beforeApply != nil {
 		if err := beforeApply(plan.Entries, results[0].Entries); err != nil {
 			return nil, err
 		}
 	}
-	if err := applyStagingRewriteToSourceBranches(sourceDir, staging, results, before); err != nil {
+	if err := applyStagingRewriteForHead(sourceDir, staging, results, before, head); err != nil {
 		return nil, err
 	}
 	return plan.Entries, nil
@@ -70,6 +80,10 @@ func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDr
 		return nil, err
 	}
 	if err := requireCleanWorktree(sourceDir); err != nil {
+		return nil, err
+	}
+	head, err := localHeadRef(sourceDir)
+	if err != nil {
 		return nil, err
 	}
 	root, err := git(sourceDir, "rev-parse", "--show-toplevel")
@@ -114,6 +128,9 @@ func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDr
 	if len(scope.Branches) == 0 {
 		return nil, fmt.Errorf("no local branch refs found")
 	}
+	if err := requireHeadInSnapshot(head, before); err != nil {
+		return nil, err
+	}
 	template, err := os.MkdirTemp("", "ai-repo-sanitize-backup-template-*")
 	if err != nil {
 		return nil, fmt.Errorf("create backup template: %w", err)
@@ -139,18 +156,24 @@ func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDr
 	if !sameRefFingerprint(before, backupRefs) || !sameRefFingerprint(before, currentRefs) {
 		return nil, fmt.Errorf("source or backup refs changed during backup; refusing rewrite")
 	}
-	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": source}); err != nil {
+	if err := requireHeadSnapshot(source, head); err != nil {
+		return nil, fmt.Errorf("source HEAD changed during backup: %w", err)
+	}
+	if err := requireHeadSnapshot(backup, head); err != nil {
+		return nil, fmt.Errorf("backup HEAD does not match source: %w", err)
+	}
+	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": source, "head_ref": head}); err != nil {
 		return nil, err
 	}
 	var rewriteMap []RewriteMapEntry
-	entries, err := rewriteLocalBranchesFromSnapshot(source, before, func(entries []LocalApplyDryRunEntry, mapping []RewriteMapEntry) error {
+	entries, err := rewriteLocalBranchesFromSnapshot(source, before, head, func(entries []LocalApplyDryRunEntry, mapping []RewriteMapEntry) error {
 		rewriteMap = mapping
-		return writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "entries": entries, "rewrite_map": mapping})
+		return writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": source, "head_ref": head, "entries": entries, "rewrite_map": mapping})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("local rewrite failed; inspect backup, worktree and refs before retrying: %w", err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "entries": entries, "rewrite_map": rewriteMap}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "completed", "work_dir": source, "head_ref": head, "entries": entries, "rewrite_map": rewriteMap}); err != nil {
 		return nil, err
 	}
 	return entries, nil

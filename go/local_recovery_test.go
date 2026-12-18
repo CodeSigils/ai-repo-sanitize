@@ -10,14 +10,14 @@ import (
 func TestInspectLocalRewriteRecoveryClassifiesRefs(t *testing.T) {
 	src, backup, _, root, dryRun, _, observed := multiLocalPublishFixture(t)
 	report, err := inspectLocalRewriteRecovery(src, backup)
-	if err != nil || report.Phase != "completed" || report.LocalRefs != "rewritten" || report.WorktreeDirty {
+	if err != nil || report.Phase != "completed" || report.LocalRefs != "rewritten" || report.HeadState != "matches" || report.WorktreeDirty {
 		t.Fatalf("unexpected completed state: %+v, %v", report, err)
 	}
 	canonical, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": canonical, "entries": dryRun.Entries}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "local-apply-started", "work_dir": canonical, "head_ref": "refs/heads/master", "entries": dryRun.Entries}); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, src, "update-ref", "refs/heads/side", observed["refs/heads/side"].OID)
@@ -60,6 +60,20 @@ func TestInspectLocalRewriteRecoveryClassifiesRefs(t *testing.T) {
 	}
 }
 
+func TestInspectLocalRewriteRecoveryReportsHeadChanges(t *testing.T) {
+	src, backup, _, _, _, _, _ := multiLocalPublishFixture(t)
+	runGit(t, src, "symbolic-ref", "HEAD", "refs/heads/side")
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil || report.HeadState != "changed" {
+		t.Fatalf("expected changed HEAD: %+v, %v", report, err)
+	}
+	runGit(t, src, "checkout", "-q", "--detach")
+	report, err = inspectLocalRewriteRecovery(src, backup)
+	if err != nil || report.HeadState != "detached" {
+		t.Fatalf("expected detached HEAD: %+v, %v", report, err)
+	}
+}
+
 func TestInspectLocalRewriteRecoveryBackupReadyAndInvalidMarker(t *testing.T) {
 	src, backup, _, _, _, _, observed := multiLocalPublishFixture(t)
 	for ref, value := range observed {
@@ -69,7 +83,7 @@ func TestInspectLocalRewriteRecoveryBackupReadyAndInvalidMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": canonical}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "backup-ready", "work_dir": canonical, "head_ref": "refs/heads/master"}); err != nil {
 		t.Fatal(err)
 	}
 	report, err := inspectLocalRewriteRecovery(src, backup)
@@ -116,7 +130,7 @@ func TestInspectLocalPublishRecoveryOriginalAndRewritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeState(backup, map[string]any{"phase": "publish-started", "work_dir": canonicalSource, "remote_dir": canonicalRemote, "entries": dryRun.Entries, "lease_plan": plan}); err != nil {
+	if err := writeState(backup, map[string]any{"phase": "publish-started", "work_dir": canonicalSource, "head_ref": "refs/heads/master", "remote_dir": canonicalRemote, "entries": dryRun.Entries, "lease_plan": plan}); err != nil {
 		t.Fatal(err)
 	}
 	report, err := inspectLocalPublishRecovery(src, backup, remote)

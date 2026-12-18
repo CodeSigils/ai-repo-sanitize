@@ -3,7 +3,9 @@ package sanitize
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -14,6 +16,7 @@ import (
 type localRecoveryReport struct {
 	Phase         string
 	LocalRefs     string // matches-backup, original, rewritten, unchanged, mixed, or diverged
+	HeadState     string // matches, changed, or detached
 	WorktreeDirty bool
 }
 
@@ -194,6 +197,7 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 	var state struct {
 		Phase   string                  `json:"phase"`
 		WorkDir string                  `json:"work_dir"`
+		HeadRef string                  `json:"head_ref"`
 		Entries []LocalApplyDryRunEntry `json:"entries"`
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
@@ -214,6 +218,27 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 	}
 	if state.WorkDir != source {
 		return report, fmt.Errorf("recovery state does not match source worktree")
+	}
+	if !validBranchRef(state.HeadRef) {
+		return report, fmt.Errorf("recovery state has invalid HEAD")
+	}
+	if err := requireHeadSnapshot(backup, state.HeadRef); err != nil {
+		return report, fmt.Errorf("backup HEAD differs from recovery state: %w", err)
+	}
+	currentHead, err := localHeadRef(source)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return report, err
+		}
+		if _, verifyErr := git(source, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}"); verifyErr != nil {
+			return report, fmt.Errorf("cannot inspect detached HEAD: %w", verifyErr)
+		}
+		report.HeadState = "detached"
+	} else if currentHead == state.HeadRef {
+		report.HeadState = "matches"
+	} else {
+		report.HeadState = "changed"
 	}
 	backupFingerprint, err := refFingerprint(backup)
 	if err != nil {
