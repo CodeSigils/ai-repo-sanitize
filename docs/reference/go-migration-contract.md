@@ -9,12 +9,13 @@ not assert complete coverage or approve cutover.
 
 **Strategic decision (2026-12-18, maintainer-agreed):** keep `git-filter-repo`
 as the supported rewrite engine. Do **not** attempt a full Go reimplementation of
-`git-filter-repo`. The Go rewrite engine remains a narrow, non-wired,
+`git-filter-repo`. The Go rewrite engine was explored as a narrow, non-wired,
 evidence-gated experiment inside this repository only (no separate repo, no CLI
-cutover) and is worth further investment only if a Python-free runtime becomes a
-concrete product requirement. Even then, cutover requires the migration
-completion gates below; otherwise retain filter-repo and treat Go slices as
-experimental safety/evidence work.
+cutover) and is not a cutover path; its code was removed from the working tree
+after this decision, with evidence retained in git history. Further investment
+is warranted only if a Python-free runtime becomes a concrete product
+requirement. Even then, cutover requires the migration completion gates below;
+otherwise retain filter-repo.
 
 ## Interface and matching
 
@@ -127,202 +128,31 @@ an independently verified tree for every rewritten commit or ref. Go's added
 branch-tip check is stricter but does not close that broader gap. These are
 contract questions for a deliberate safety review.
 
-### Experimental local branch+tag rewrite engine (non-wired, no cutover)
+### Experimental local branch+tag rewrite engine (retired, removed from tree)
 
-`go/rewrite_engine.go::applyBranchAndLightweightTagRewriteToSource` is a
-disposable-repo, local-only experimental path. It is not wired into `Rewrite()`
-or the CLI and does not authorize cutover.
+**Status:** experimental, never wired into `Rewrite()`/CLI, and not a cutover
+path. The implementation and its engine-only tests were removed from the
+working tree after the maintainer-agreed decision to keep `git-filter-repo` as
+the supported rewrite engine. The code/evidence remain in git history.
 
-Intentional differences from the canonical Python/filter-repo path:
+**What was evidenced (disposable fixtures, local only):** differential parity
+vs a Python `rewrite_messages` oracle on a narrow branch+merge+lightweight-tag
+fixture with tag-only ancestry (reachable graphs, ordered parents, trees,
+messages, headers, tag targets matched); fail-closed preconditions/scope;
+CAS ref transaction over in-scope refs; post-verify uncertainty on ref drift;
+backup/recovery markers and inspect-before-retry reporting; bounded process-kill
+interruptions (before backup-ready, backup-ready before started marker,
+pre-mutation, during object transfer, during CAS tx); CAS-mismatch and
+new-ref/deleted-or-moved pre-tx drift cases; atomic lock guard with manual
+stale-lock guidance and lock-held missing-marker/backup-missing recovery
+reporting.
 
-- **Scope (narrower, fail-closed):** rewrites only local `refs/heads/*` and
-  lightweight commit tags whose targets are commits. Refuses remotes, notes,
-  replace refs, symbolic refs, other refs, and annotated/non-commit tags.
-  Python/filter-repo behavior for unsupported shapes is not claimed equivalent.
-- **Preconditions (stricter):** requires a clean worktree, attached non-unborn
-  HEAD bound across planning/verification/transaction, isolated staging
-  environment, and no snapshot drift. These are safety gates, not parity claims.
-- **Apply shape:** verifies the full union of branch-reachable and tag-reachable
-  rewritten commit graphs (including tag-only ancestry) before mutation,
-  transfers rewritten commit objects before ref updates, then applies one
-  compare-and-swap `git update-ref` transaction over all known in-scope refs
-  (including unchanged refs). It cannot freeze creation of new refs outside the
-  transaction.
-- **Failure/uncertainty contract:** object-read/transfer failures occur before
-  ref mutation and leave refs unchanged (objects may already have been
-  transferred; error states this boundary where applicable). Ref-transaction
-  command failure is reported as uncertain (`refs may have changed; verify
-  before retry`) because git may commit a transaction before reporting error.
-  Post-apply verification also reports uncertainty.
+**Why retired:** evidence reduced uncertainty but did not justify a full
+`git-filter-repo` replacement. Remaining risk/cost was high (see gaps below),
+and product value was not concrete.
 
-Evidence (disposable fixtures, local only): `go/rewrite_engine_test.go`,
-`go/rewrite_engine_safety_test.go`,
-`go/rewrite_engine_e2e_differential_test.go::TestApplyBranchAndTagRewriteDifferentialWithPythonOracle_E2E`
-(differential vs Python `rewrite_messages` oracle on equivalent repos with
-multiple branches, a merge, and a tag-only ancestor; compares reachable graphs,
-ordered parents, trees, messages, headers, and tag targets; failure injection
-asserts object-transfer failure leaves refs unchanged and ref-transaction
-failure reports recovery/uncertainty).
+**Gaps that remained when retired (no cutover):** crash/power-loss/fsync
 
-Backup/recovery orchestration (2026-12-18, experimental, non-wired, disposable
-local repos): `rewriteBranchesAndLightweightTagsWithBackup` composes
-mirror-backup creation, backup/snapshot verification,
-`backup-ready`/`local-apply-started`/`completed` recovery markers, and the
-branch+tag engine apply hook (marker written before object/ref mutation).
-`inspectLocalRewriteRecovery` accepts branch+tag ref scopes for local rewrite
-recovery validation. Evidence: `go/rewrite_engine_backup_test.go` covers the
-happy path with local-only branch/tag plus recovery classification, existing
-marker/tmp-path refusal without mutation, uncertain ref-transaction outcome
-(backup preserved, `local-apply-started` marker recorded, recovery reports
-rewritten local refs), marker-write failure before apply (`backup-ready`
-only, source/backup refs unchanged), source-ref snapshot drift detected
-during backup creation (fake-git clone hook adds a source ref after clone;
-rewrite refused, no recovery marker written), a new ref created outside the
-transaction after CAS apply (post-verify reports ref-set change /
-verify-before-retry uncertainty; backup preserved; `local-apply-started`
-marker preserved; recovery reports `local-apply-started`/`diverged`, not
-silent success), a planned ref moved by a concurrent writer before the
-CAS transaction (transaction fails atomically with no partial apply; writer's
-ref value preserved; tag/other planned refs unchanged; backup preserved;
-`local-apply-started` marker preserved; recovery reports
-`local-apply-started`/`diverged`), a planned branch ref deleted by a concurrent
-writer before the CAS transaction (atomic CAS failure/uncertainty; deleted ref
-stays deleted; tag/other planned refs unchanged; backup preserved;
-`local-apply-started` marker preserved; recovery reports
-`local-apply-started`/`diverged`), and a planned lightweight tag moved by a
-concurrent writer before the CAS transaction (atomic CAS failure/uncertainty;
-writer's tag value preserved; branch/other planned refs unchanged; backup
-preserved; `local-apply-started` marker preserved; recovery reports
-`local-apply-started`/`diverged`), object-transfer failure after the
-`local-apply-started` marker but before ref mutation (source/backup refs
-unchanged; started marker preserved; recovery reports
-`local-apply-started`/`original`), ref-transaction command failure
-without applying the transaction (conservative uncertain outcome; source/
-backup refs unchanged; started marker preserved; recovery reports
-`local-apply-started`/`original`), and bounded process-kill interruption after
-`local-apply-started` marker write but before object transfer/ref mutation
-(helper subprocess killed after pre-mutation hook; source/backup refs unchanged;
-started marker preserved; recovery reports `local-apply-started`/`original`),
-and bounded process-group-kill interruptions during source object transfer
-(`hash-object`) and during `git update-ref --stdin` transaction (started marker
-preserved; backup refs unchanged; interrupted transfer left source refs
-unchanged/recovery original; interrupted tx left source refs original or fully
-planned with no mixed partial ref state and recovery reported original/rewritten
-accordingly; `go/rewrite_engine_backup_test.go`), an experimental
-repo-scoped backup lock artifact (`rewriteBranchesAndLightweightTagsWithBackup*`:
-atomic lock creation, existing-lock refusal, lock metadata in markers, lock
-released only on completed/pre-started abort, lock retained on uncertain apply;
-`inspectLocalRewriteRecovery` reports lock presence/path), and bounded
-process-kill during backup creation after lock acquisition but before
-backup-ready marker write (clone intercepted; lock remained fail-closed with no
-rewrite-state marker; source refs unchanged; rerun refused by existing
-lock/partial state; `go/rewrite_engine_backup_test.go`), and bounded
-process-kill after backup-ready marker write but before local-apply-started
-marker/mutation (status-porcelain interception after backup-ready marker; lock
-and backup-ready marker remained, no started marker, source/backup refs
-unchanged; recovery reported `backup-ready`/`matches-backup` with lock present;
-rerun refused by existing lock/backup/state; `go/rewrite_engine_backup_test.go`).
-This does not prove crash/power-loss/fsync durability, deterministic
-mid-window timing, object-store corruption, real-remote behavior, complete
-write freeze/lock coverage against all concurrent writers, or all drift shapes.
-
-Concurrency / write-freeze boundary (partially implemented for experimental backup path; not cutover proof):
-
-- The core engine apply path (`applyBranchAndLightweightTagRewriteToSource*`) still does **not** take a repository write lock. The experimental backup-wrapped path (`rewriteBranchesAndLightweightTagsWithBackup*`) now acquires an atomic repo-scoped lock artifact (`<backup>.rewrite.lock`, backup/state namespace, `O_CREATE|O_EXCL`) before snapshot/backup work, records lock path/metadata in recovery markers, and refuses when the lock already exists/unreadable/cannot be written. The lock is released only on proven terminal outcomes (completed success, or pre-started/pre-mutation abort); it is **not** released on uncertain tx/post-verify/object-transfer outcomes. `inspectLocalRewriteRecovery` reports lock presence/path and manual guidance (no auto-delete).
-- This is not a complete freeze/lock proof. Current safety still relies on precondition snapshots, CAS ref updates (`old` value required for planned ref changes), full in-scope post-verify, and uncertainty reporting that requires inspection before retry. Covered evidence is bounded: planned-ref CAS mismatch (including a moved branch, deleted branch, or moved lightweight tag before the CAS transaction) fails closed with uncertainty and no partial planned-transaction apply; a new ref created outside the CAS transaction is detected post-verify and reported as uncertainty with diverged recovery evidence. Other concurrent-writer/drift windows (type-change, races during planning/snapshot/backup before lock-covered hook points, object-store races, pack/gc interactions, external worktree/ref mutation not covered by preconditions) are not proven safe.
-- **Stale-lock handling policy (manual, evidence-based; no auto-delete):** if a lock is present, do not remove it automatically. Inspect `inspectLocalRewriteRecovery` output (phase, local refs, marker/lock metadata consistency), source/backup refs, and host/process evidence to confirm no active rewrite owns the lock. Remove `<backup>.rewrite.lock` manually only after that evidence shows it is stale; if ownership/state is uncertain, keep the lock and stop. There is no automated stale-lock cleanup.
-- Remaining lock gaps (migration blocker until evidenced): crash windows around lock/marker creation are only partially evidenced (bounded process-kill after lock acquisition but before backup-ready marker leaves lock/no marker and fail-closed rerun refusal; bounded process-kill after backup-ready marker write but before local-apply-started marker/mutation leaves lock+backup-ready marker, unchanged source/backup refs, and recovery reports backup-ready/matches-backup with lock guidance while rerun is refused fail-closed; recovery now reports lock-held/backup-missing, lock-held/state-missing, or lock-held/state-unreadable when a lock is present but backup/marker evidence is missing/corrupt; broader lock/marker/fsync/power-loss windows remain unproven), and there is no proof that the lock prevents all external writers outside this process. Absence of complete design+implementation+evidence is not an accepted limitation for cutover.
-
-Write-freeze / admissibility-gate design (partially implemented for experimental backup path; remaining gaps):
-
-- **Goal:** deny or fail closed on concurrent mutating ref writers during the backup→apply window, rather than detecting only some races after the fact. Detection (CAS/post-verify) remains required; the gate is an additional precondition, not a replacement.
-- **Implemented (non-wired, backup-wrapped path only):** `rewriteBranchesAndLightweightTagsWithBackup*` creates `<backup>.rewrite.lock` atomically (`O_CREATE|O_EXCL`) with JSON metadata (source/backup/head/pid/host/time) before snapshot/backup work; refuses if lock/state/backup paths already exist or lock cannot be written; records lock path+metadata in backup-ready/local-apply-started/completed markers; releases lock only on completed success or pre-started/pre-mutation abort; keeps lock on uncertain apply. `inspectLocalRewriteRecovery` reports lock presence/path without auto-delete.
-- **Stale-lock handling policy (explicit):** no silent break/removal on uncertainty and no auto-delete. Operator removes `<backup>.rewrite.lock` manually only after evidence shows no active rewrite owns it (process/host evidence) and recovery/refs/markers are inspected; if uncertain, keep lock and stop. Recovery inspection validates/reports lock metadata readability and consistency against backup/source/marker head (mismatch/read errors reported as evidence) and surfaces manual guidance.
-- **Remaining design/gaps:** no automated stale-lock cleanup/tooling; crash windows around lock/marker creation are only partially evidenced (recovery can report lock-held/backup-missing, lock-held/state-missing, or lock-held/state-unreadable when backup/marker evidence is missing/corrupt, but broader windows remain unproven); no proof the lock prevents external writers outside this process; core engine apply path remains lockless. Any wiring needs deterministic tests for stale-lock handling, crash-between-lock-and-marker windows, and interaction with existing recovery markers.
-- **Non-goals / not proof:** this lock does not replace CAS old-value checks, full in-scope post-verify, backup identity/snapshot checks, or inspect-before-retry. It does not prove crash/power-loss/fsync durability, real-remote/network behavior, or absence of object-store/pack/gc races.
-
-Composition boundary (not wired): `rewriteBranchesAndLightweightTagsWithBackup`
-currently provides local mirror backup, source-scope/clean-worktree/HEAD
-snapshot, backup-ready + local-apply-started + completed markers, CAS
-transaction over all in-scope branch/tag refs, post-verify, uncertainty
-reporting, and local branch+tag recovery inspection. It does **not** satisfy
-the supported `rewrite` flow: no remote URL/source-identity verification, no
-remote mirror backup source selection, no publish lease / `--push` / origin
-fetch+force-push / `--nudge-cache`, no annotated-tag preservation, no
-remotes/notes/replace/symbolic ref support, no integration with `Rewrite()`
-CLI/flags or the Python/filter-repo path, and no crash/power-loss or
-real-remote/network proof. Any future composition must preserve existing
-safety gates (Python/filter-repo canonical, explicit push authorization,
-remote-scope/publish-lease checks, backup identity checks, recovery markers)
-and must not widen supported behavior by implication.
-
-Composition readiness checklist (experimental; no supported-flow integration):
-- **Keep Python/filter-repo canonical**: no CLI flag, default path, or
-  `Rewrite()` routing selects the Go engine; differential evidence remains
-  oracle-based against Python.
-- **Local-only scope first**: any diagnostic surface must be explicitly
-  non-default, refuse remotes/notes/replace/symbolic/annotated-tag refs and
-  unsupported shapes, and state "disposable local repo / no push" in output.
-- **Preserve backup/identity gates**: require explicit backup path outside
-  source, mirror backup from verified source identity, refuse existing
-  backup/state/tmp paths, and keep backup-ready/started/completed markers.
-- **Preserve publish gates before any remote use**: remote URL +
-  source-identity verification, fetch/lease (`PlanPublishLease` or stricter
-  branch+tag lease with explicit design), explicit `--push` equivalent,
-  per-ref force-with-lease from observed remote tips, and no concurrent-writer
-  bypass claims.
-- **Recovery remains inspect-before-retry**: uncertainty errors and markers
-  must keep reporting "verify before retry"; do not auto-retry mutating ref
-  updates after uncertain tx/post-verify failure.
-- **Evidence required before wiring**: crash/power-loss/interruption
-  durability proof, authorized disposable real-remote/network proof, and
-  differential parity for every supported shape being composed (including
-  annotated tags/remotes/notes/replace where claimed).
-
-### Manual evidence runbook (not executed; authorized disposable runs only)
-
-These are proposed evidence passes only. Do not run them against real histories,
-production remotes, or non-disposable repositories. Do not wire the Go engine
-into `Rewrite()`/CLI because a runbook exists.
-
-1. **Interruption/crash durability (disposable local repo)**
-   - Fixture: disposable repo with multiple branches, merge, lightweight tags,
-     tag-only ancestor, and known attribution.
-   - Run: execute backup-wrapped branch+tag rewrite under a controlled fault
-     injector (kill/signal/power-loss simulation) at phases: before backup-ready
-     marker, after backup-ready before started marker, after started marker
-     before tx, during/around tx uncertainty window, and after tx before
-     completed marker.
-   - Evidence to capture: exit/result, source refs, backup refs, marker phase,
-     `inspectLocalRewriteRecovery` output, and whether refs/history match
-     original or fully rewritten graph (no silent partial mixed state without a
-     marker/uncertainty signal).
-   - Pass criteria: no unmarked mixed outcome; backup remains valid; recovery
-     report is actionable; no ref mutation before started-marker boundary except
-     explicitly documented transfer-object presence.
-
-2. **Authorized disposable real-remote/network proof (no production remote)**
-   - Fixture: disposable local source + disposable remote mirror (local file
-     remote or authorized throwaway host) with matching source identity; no
-     `--push` to real remotes.
-   - Run: backup from remote source identity, local rewrite, then a deliberately
-     scoped publish simulation using existing publish-lease safety path (not the
-     non-wired engine) or a separate design proving the composed path.
-   - Evidence to capture: remote URL/source-identity checks, lease observation,
-     push refusal on drift, successful push only with explicit authorization and
-     lease, and remote unchanged on failures.
-   - Pass criteria: no remote mutation without explicit push path + verified
-     lease; failures leave remote unchanged or report ambiguous outcome with
-     inspect-before-retry evidence.
-
-3. **Concurrent-writer/drift window proof (bounded)**
-   - Extend deterministic fault injection for any remaining window not covered
-     by CAS-mismatch/post-verify-new-ref cases (e.g. ref deletion/target-type
-     change during apply window) using disposable repos/fake git.
-   - Pass criteria: fail closed or report uncertainty with preserved evidence;
-     never silent success.
-
-Still missing before any wiring/cutover consideration: crash/power-loss/fsync
 durability and broader/deterministic interruption coverage (bounded pre-mutation,
 object-transfer, and mid-tx process-kill evidence exists, plus bounded
 process-kill after lock acquisition but before backup-ready marker, and bounded
