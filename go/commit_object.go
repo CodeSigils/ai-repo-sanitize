@@ -10,6 +10,12 @@ import (
 	"strings"
 )
 
+// maxCommitObjectBytes is a fail-closed allocation guard for commit-object
+// reads. Real commit objects are small (headers + message); this limit is
+// intentionally generous while preventing absurd allocations from malformed or
+// hostile metadata.
+var maxCommitObjectBytes = 16 << 20
+
 // CommitObject is a read-only, byte-preserving split of a raw Git commit
 // object. It is experimental evidence for Python-free rewrite planning and is
 // not wired into Rewrite() or any CLI.
@@ -178,6 +184,9 @@ func readCommitObject(dir, sha string) (CommitObject, error) {
 	if err != nil {
 		return CommitObject{}, fmt.Errorf("git cat-file commit %s: %w", strings.TrimSpace(sha), err)
 	}
+	if len(out) > maxCommitObjectBytes {
+		return CommitObject{}, fmt.Errorf("commit %s: object size %d exceeds limit %d", strings.TrimSpace(sha), len(out), maxCommitObjectBytes)
+	}
 	obj, err := parseCommitObject(out)
 	if err != nil {
 		return CommitObject{}, fmt.Errorf("commit %s: %w", strings.TrimSpace(sha), err)
@@ -236,6 +245,11 @@ func readCommitObjectsBatch(dir string, shas []string) ([]CommitObject, error) {
 			_ = stdout.Close()
 			_ = cmd.Wait()
 			return nil, fmt.Errorf("git cat-file --batch: invalid size for %s: %q", sha, parts[2])
+		}
+		if size > maxCommitObjectBytes {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: object %s size %d exceeds limit %d", sha, size, maxCommitObjectBytes)
 		}
 		raw := make([]byte, size+1)
 		if _, err := io.ReadFull(reader, raw); err != nil {

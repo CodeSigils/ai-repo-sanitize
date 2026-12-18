@@ -170,3 +170,33 @@ func TestReadCommitObjectFailsClosedMissingSHA(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestReadCommitObjectRejectsOversizedObject(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q")
+	run("config", "user.name", "Test")
+	run("config", "user.email", "t@example.com")
+	run("commit", "--allow-empty", "-m", "hello")
+	sha := run("rev-parse", "HEAD")
+
+	old := maxCommitObjectBytes
+	maxCommitObjectBytes = 10
+	t.Cleanup(func() { maxCommitObjectBytes = old })
+
+	if _, err := readCommitObject(dir, sha); err == nil || !strings.Contains(err.Error(), "exceeds limit") {
+		t.Fatalf("expected size limit error, got %v", err)
+	}
+	if _, err := readCommitObjectsBatch(dir, []string{sha}); err == nil || !strings.Contains(err.Error(), "exceeds limit") {
+		t.Fatalf("expected batch size limit error, got %v", err)
+	}
+}
