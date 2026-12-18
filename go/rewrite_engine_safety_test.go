@@ -131,12 +131,14 @@ func TestApplyBranchAndLightweightTagRewriteToSourceRewritesTagOnlyAncestry(t *t
 	runGit(t, src, "config", "tag.gpgsign", "false")
 	runGit(t, src, "commit", "--allow-empty", "-m", "root")
 	runGit(t, src, "checkout", "-b", "temp")
-	runGit(t, src, "commit", "--allow-empty", "-m", "tag-only\n\nCo-authored-by: Claude <noreply@anthropic.com>")
-	tagOnly := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "commit", "--allow-empty", "-m", "tag-only-1\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	tagOnly1 := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "commit", "--allow-empty", "-m", "tag-only-2\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	tagOnly2 := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
 	runGit(t, src, "tag", "v-tag-only")
 	runGit(t, src, "checkout", "-q", "master")
 	runGit(t, src, "branch", "-D", "temp")
-	// tag-only commit is reachable only from tag, not from master.
+	// Two commits are reachable only from the tag, not from master.
 	staging := filepath.Join(t.TempDir(), "staging")
 	res, err := applyBranchAndLightweightTagRewriteToSource(src, staging)
 	if err != nil {
@@ -145,16 +147,26 @@ func TestApplyBranchAndLightweightTagRewriteToSourceRewritesTagOnlyAncestry(t *t
 	if len(res.Tags) != 1 || res.Tags[0].Tag != "refs/tags/v-tag-only" {
 		t.Fatalf("tags=%v", res.Tags)
 	}
-	if res.Tags[0].OldOID != tagOnly {
-		t.Fatalf("old oid=%s want %s", res.Tags[0].OldOID, tagOnly)
+	if res.Tags[0].OldOID != tagOnly2 {
+		t.Fatalf("old oid=%s want %s", res.Tags[0].OldOID, tagOnly2)
 	}
 	if res.Tags[0].NewOID == res.Tags[0].OldOID {
 		t.Fatalf("expected rewritten tag target")
 	}
-	// rewritten tag target must have attribution stripped
+	// rewritten tag target and its tag-only ancestor must have attribution stripped
 	msg := runGit(t, src, "log", "-1", "--format=%B", "refs/tags/v-tag-only")
 	if strings.Contains(msg, "Co-authored-by:") {
-		t.Fatalf("attribution remained in tag-only commit: %q", msg)
+		t.Fatalf("attribution remained in tag-only tip: %q", msg)
+	}
+	parentMsg := runGit(t, src, "log", "-1", "--format=%B", "refs/tags/v-tag-only^")
+	if strings.Contains(parentMsg, "Co-authored-by:") {
+		t.Fatalf("attribution remained in tag-only ancestor: %q", parentMsg)
+	}
+	// ensure both commits were actually rewritten (not the original SHAs)
+	tip := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/tags/v-tag-only^{commit}"))
+	parent := strings.TrimSpace(runGit(t, src, "rev-parse", "refs/tags/v-tag-only^{commit}^"))
+	if tip == tagOnly2 || parent == tagOnly1 {
+		t.Fatalf("expected rewritten tag-only commits, got tip=%s oldTip=%s parent=%s oldParent=%s", tip, tagOnly2, parent, tagOnly1)
 	}
 }
 
@@ -167,7 +179,10 @@ func TestVerifyBranchAndTagRewriteGraphRejectsTamperedTagOnlyHeader(t *testing.T
 	runGit(t, src, "config", "tag.gpgsign", "false")
 	runGit(t, src, "commit", "--allow-empty", "-m", "root")
 	runGit(t, src, "checkout", "-b", "temp")
-	runGit(t, src, "commit", "--allow-empty", "-m", "tag-only\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "commit", "--allow-empty", "-m", "tag-only-1\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	tagOnly1Old := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
+	runGit(t, src, "commit", "--allow-empty", "-m", "tag-only-2\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	tagOnly2Old := strings.TrimSpace(runGit(t, src, "rev-parse", "HEAD"))
 	runGit(t, src, "tag", "v-tag-only")
 	runGit(t, src, "checkout", "-q", "master")
 	runGit(t, src, "branch", "-D", "temp")
@@ -176,61 +191,98 @@ func TestVerifyBranchAndTagRewriteGraphRejectsTamperedTagOnlyHeader(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	sourceMaster := before["refs/heads/master"].oid
 	scope := classifyRefScope(before)
 	staging := filepath.Join(t.TempDir(), "staging")
 	branches, tags, err := rewriteBranchesAndLightweightCommitTagsInStagingClone(src, staging)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Tamper the rewritten tag-only commit's header in staging (keep message/parents same).
-	tagIdx := -1
-	for i, tr := range tags {
-		if tr.Tag == "refs/tags/v-tag-only" {
-			tagIdx = i
-			break
+	// Locate rewritten tag-only commits (older ancestor and tip).
+	var tagOnly1New, tagOnly2New string
+	for _, br := range branches {
+		for _, e := range br.Entries {
+			if e.OldSHA == tagOnly1Old {
+				tagOnly1New = e.NewSHA
+			}
+			if e.OldSHA == tagOnly2Old {
+				tagOnly2New = e.NewSHA
+			}
 		}
 	}
-	if tagIdx < 0 {
-		t.Fatalf("missing tag result: %+v", tags)
+	if tagOnly1New == "" || tagOnly2New == "" || tagOnly1New == tagOnly1Old || tagOnly2New == tagOnly2Old {
+		t.Fatalf("expected rewritten tag-only commits: old1=%s new1=%s old2=%s new2=%s", tagOnly1Old, tagOnly1New, tagOnly2Old, tagOnly2New)
 	}
-	tagRes := tags[tagIdx]
-	if tagRes.NewOID == "" || tagRes.NewOID == tagRes.OldOID {
-		t.Fatalf("expected rewritten tag target: %+v", tagRes)
-	}
-	obj, err := readCommitObject(staging, tagRes.NewOID)
+	// Tamper the OLDER tag-only commit's header in staging, then rebuild descendant to keep map consistent.
+	obj1, err := readCommitObject(staging, tagOnly1New)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tamperedHeaders := bytes.Replace(obj.Headers, []byte("committer Test <"), []byte("committer Test Tampered <"), 1)
-	if bytes.Equal(tamperedHeaders, obj.Headers) {
+	tamperedHeaders := bytes.Replace(obj1.Headers, []byte("committer Test <"), []byte("committer Test Tampered <"), 1)
+	if bytes.Equal(tamperedHeaders, obj1.Headers) {
 		t.Fatal("did not tamper header")
 	}
-	content := append(append([]byte{}, tamperedHeaders...), []byte("\n\n")...)
-	content = append(content, obj.Message...)
+	tampered1 := append(append([]byte{}, tamperedHeaders...), []byte("\n\n")...)
+	tampered1 = append(tampered1, obj1.Message...)
 	cmd := exec.Command("git", "--no-replace-objects", "-C", staging, "hash-object", "-w", "-t", "commit", "--stdin")
-	cmd.Stdin = bytes.NewReader(content)
+	cmd.Stdin = bytes.NewReader(tampered1)
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("hash-object tampered: %v", err)
+		t.Fatalf("hash-object tampered ancestor: %v", err)
 	}
-	tamperedSHA := strings.TrimSpace(string(out))
-	if err := updateStagingRef(staging, "refs/tags/v-tag-only", tamperedSHA, tagRes.NewOID); err != nil {
+	tampered1SHA := strings.TrimSpace(string(out))
+
+	obj2, err := readCommitObject(staging, tagOnly2New)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// Keep mapping consistent so verifier reaches full-header comparison.
-	tags[tagIdx].NewOID = tamperedSHA
+	rewritten2Headers := bytes.Replace(obj2.Headers, []byte("parent "+tagOnly1New), []byte("parent "+tampered1SHA), 1)
+	if bytes.Equal(rewritten2Headers, obj2.Headers) {
+		t.Fatalf("did not reparent descendant")
+	}
+	rewritten2 := append(append([]byte{}, rewritten2Headers...), []byte("\n\n")...)
+	rewritten2 = append(rewritten2, obj2.Message...)
+	cmd = exec.Command("git", "--no-replace-objects", "-C", staging, "hash-object", "-w", "-t", "commit", "--stdin")
+	cmd.Stdin = bytes.NewReader(rewritten2)
+	out, err = cmd.Output()
+	if err != nil {
+		t.Fatalf("hash-object rewritten descendant: %v", err)
+	}
+	tampered2SHA := strings.TrimSpace(string(out))
+
+	if err := updateStagingRef(staging, "refs/tags/v-tag-only", tampered2SHA, tagOnly2New); err != nil {
+		t.Fatal(err)
+	}
+	// Keep mapping consistent: old tag-only commits -> tampered rewritten commits.
+	for i := range tags {
+		if tags[i].Tag == "refs/tags/v-tag-only" {
+			tags[i].NewOID = tampered2SHA
+		}
+	}
 	for bi := range branches {
 		for ei := range branches[bi].Entries {
 			e := &branches[bi].Entries[ei]
-			if e.OldSHA == tagRes.OldOID {
-				e.NewSHA = tamperedSHA
+			if e.OldSHA == tagOnly1Old {
+				e.NewSHA = tampered1SHA
+				e.Changed = true
+			}
+			if e.OldSHA == tagOnly2Old {
+				e.NewSHA = tampered2SHA
 				e.Changed = true
 			}
 		}
 	}
 	_, err = verifyBranchAndTagRewriteGraph(src, staging, before, scope, branches, tags)
 	if err == nil || !strings.Contains(err.Error(), "headers mismatch") {
-		t.Fatalf("expected header mismatch rejection, got %v", err)
+		t.Fatalf("expected header mismatch rejection for tampered older tag-only ancestor, got %v", err)
+	}
+	// Source refs must remain unchanged (verifier only; no apply).
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after["refs/heads/master"].oid != sourceMaster || after["refs/tags/v-tag-only"].oid != tagOnly2Old {
+		t.Fatalf("source refs changed: before=%v after=%v", before, after)
 	}
 }
 
