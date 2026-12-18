@@ -180,12 +180,27 @@ func parseCommitObject(raw []byte) (CommitObject, error) {
 // lookup. It is read-only and not wired into Rewrite() or any CLI.
 func readCommitObject(dir, sha string) (CommitObject, error) {
 	cmd := exec.Command("git", "--no-replace-objects", "-C", dir, "cat-file", "commit", sha)
-	out, err := cmd.Output()
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return CommitObject{}, fmt.Errorf("git cat-file commit %s: %w", strings.TrimSpace(sha), err)
 	}
+	if err := cmd.Start(); err != nil {
+		return CommitObject{}, fmt.Errorf("git cat-file commit %s: %w", strings.TrimSpace(sha), err)
+	}
+	out, readErr := io.ReadAll(io.LimitReader(stdout, int64(maxCommitObjectBytes)+1))
+	closeErr := stdout.Close()
+	waitErr := cmd.Wait()
 	if len(out) > maxCommitObjectBytes {
-		return CommitObject{}, fmt.Errorf("commit %s: object size %d exceeds limit %d", strings.TrimSpace(sha), len(out), maxCommitObjectBytes)
+		return CommitObject{}, fmt.Errorf("commit %s: object size exceeds limit %d", strings.TrimSpace(sha), maxCommitObjectBytes)
+	}
+	if readErr != nil {
+		return CommitObject{}, fmt.Errorf("read git cat-file commit %s: %w", strings.TrimSpace(sha), readErr)
+	}
+	if closeErr != nil {
+		return CommitObject{}, fmt.Errorf("close git cat-file commit %s: %w", strings.TrimSpace(sha), closeErr)
+	}
+	if waitErr != nil {
+		return CommitObject{}, fmt.Errorf("git cat-file commit %s: %w", strings.TrimSpace(sha), waitErr)
 	}
 	obj, err := parseCommitObject(out)
 	if err != nil {
