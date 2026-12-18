@@ -9,6 +9,39 @@ import (
 	"testing"
 )
 
+func TestRewriteBackupPreservesLocalOnlyBranch(t *testing.T) {
+	if _, err := exec.LookPath("git-filter-repo"); err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	root, work, remote := leaseFixture(t)
+	runGit(t, work, "checkout", "-b", "local-only")
+	runGit(t, work, "commit", "--allow-empty", "-m", "local", "-m", "Co-authored-by: Codex <codex@example.com>")
+	old := runGit(t, work, "rev-parse", "HEAD")
+	runGit(t, work, "checkout", "master")
+	backup := filepath.Join(root, "backup-local.git")
+	if _, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: backup}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, backup, "rev-parse", "refs/sanitize-backup/heads/local-only"); got != old {
+		t.Fatalf("backup got %s want %s", got, old)
+	}
+}
+
+func TestRewritePushDoesNotFollowTags(t *testing.T) {
+	if _, err := exec.LookPath("git-filter-repo"); err != nil {
+		t.Skip("git-filter-repo unavailable")
+	}
+	root, work, remote := leaseFixture(t)
+	runGit(t, work, "tag", "-a", "local-only", "-m", "local tag")
+	runGit(t, work, "config", "push.followTags", "true")
+	if _, err := Rewrite(Plan{Work: work, Branch: "master", Remote: remote, Backup: filepath.Join(root, "backup.git"), Push: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(remote, "show-ref", "--verify", "refs/tags/local-only"); err == nil {
+		t.Fatal("unexpected remote tag")
+	}
+}
+
 func TestRewriteRejectsReplacementRefIntroducedBeforeFilter(t *testing.T) {
 	filter, err := exec.LookPath("git-filter-repo")
 	if err != nil {

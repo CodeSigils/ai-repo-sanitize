@@ -209,7 +209,8 @@ def toggle_default_branch(
     def remove_scratch() -> None:
         try:
             git(
-                work, "push", f"--force-with-lease={scratch_ref}:{source}",
+                work, "push", "--no-follow-tags", "--recurse-submodules=no",
+                f"--force-with-lease={scratch_ref}:{source}",
                 "origin", f":{scratch_ref}",
             )
         except (subprocess.CalledProcessError, GitError) as error:
@@ -223,7 +224,8 @@ def toggle_default_branch(
     with _sigterm_guard():
         try:
             pushed = git(
-                work, "push", "--porcelain", f"--force-with-lease={scratch_ref}:", "origin",
+                work, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
+                f"--force-with-lease={scratch_ref}:", "origin",
                 f"{source}:{scratch_ref}",
             )
         except BaseException as error:

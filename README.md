@@ -129,10 +129,16 @@ ai-repo-sanitize rewrite --path . --remote-url ... --backup-dir ... --push
 in place, verifies the resulting tree is byte-identical to the original, and
 touches the remote only when you pass `--push` (via `--force-with-lease`).
 `--backup-dir` names a mirror clone the tool creates for you, so its path must
-not already exist. For `--push`, supply a full remote URL or an absolute local
+not already exist. It also stores the local ref snapshot under
+`refs/sanitize-backup/` (for example, `refs/heads/topic` is saved as
+`refs/sanitize-backup/heads/topic`) and verifies backup object integrity before
+rewrite. Symbolic refs are saved as their resolved object IDs. Ref changes after
+the snapshot cause a refusal when detected; this does not lock concurrent writers.
+For `--push`, supply a full remote URL or an absolute local
 path. The local branch tip must match the backup, and the origin fetch and push
 URLs must match the backup source. The push uses that backed-up tip as its
-explicit lease; equivalent URL spellings may be rejected. The tool does not
+explicit lease; automatic tag following and submodule pushes are disabled.
+Equivalent URL spellings may be rejected. The tool does not
 currently provide an automated restore command; recovery from the mirror backup
 is a manual operator action. Run `check` and `preview` first to see exactly
 what would change.

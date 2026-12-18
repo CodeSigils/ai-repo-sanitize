@@ -110,7 +110,9 @@ def _unexpected_ref_changes(
     return out
 
 
-def rewrite_messages(work: Path) -> subprocess.CompletedProcess[str]:
+def rewrite_messages(
+    work: Path, *, expected_refs: dict[str, tuple[str, str]] | None = None
+) -> subprocess.CompletedProcess[str]:
     """Rewrite commit messages in the clone at *work* (no push happens here).
 
     ``--force`` is required because filter-repo refuses to run outside a
@@ -119,6 +121,8 @@ def rewrite_messages(work: Path) -> subprocess.CompletedProcess[str]:
     """
     executable = _find_filter_repo()
     before = _ref_fingerprint(work)
+    if expected_refs is not None and before != expected_refs:
+        raise GitError("local refs changed after backup; refusing rewrite")
     refs = list(before)
     if not refs:
         raise GitError("no refs to rewrite")

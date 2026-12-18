@@ -325,6 +325,7 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         raise PipelineError("--push requires an absolute local path or a full remote URL")
     expected_remote: str | None = None
     backup_source: str | None = None
+    backed_up_refs: dict[str, tuple[str, str]] | None = None
     nudge_target = github_target(plan.remote_url or "") if plan.nudge_cache else None
     if plan.nudge_cache and nudge_target is None:
         raise PipelineError("--nudge-cache requires a github.com HTTPS or SSH remote URL")
@@ -346,6 +347,21 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
             raise PipelineError("--backup-dir requires --remote-url (mirror backup needs a source)")
         backup.parent.mkdir(parents=True, exist_ok=True)
         git_utils.git(work.parent, "clone", "--mirror", "--", plan.remote_url, str(backup))
+        backed_up_refs = rewrite._ref_fingerprint(work)
+        backup_refs = rewrite._ref_fingerprint(backup)
+        prefix = "refs/sanitize-backup/"
+        if any(ref.startswith(prefix) for ref in backup_refs):
+            raise PipelineError("backup contains reserved local snapshot namespace")
+        git_utils.git(
+            backup, "-c", f"core.hooksPath={os.devnull}", "fetch", "--no-tags",
+            "--no-write-fetch-head", "--no-recurse-submodules", "--", str(work),
+            "+refs/*:refs/sanitize-backup/*",
+        )
+        saved = rewrite._ref_fingerprint(backup)
+        if any(saved.get(prefix + ref.removeprefix("refs/"), ("", ""))[0] != info[0]
+               for ref, info in backed_up_refs.items()):
+            raise PipelineError("local ref snapshot does not match backup; refusing rewrite")
+        git_utils.git(backup, "--no-replace-objects", "fsck", "--full", "--no-reflogs")
         if plan.push or plan.nudge_cache:
             backup_source = publish.origin_url(backup)
             publish.verify_origin(work, backup_source)
@@ -380,7 +396,7 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
     report.preview = git_utils.preview_matches(work)
 
     # Step 2 - rewrite messages only.
-    rewrite.rewrite_messages(work)
+    rewrite.rewrite_messages(work, expected_refs=backed_up_refs)
     _write_state(
         plan.backup_dir,
         phase="rewritten-unverified",

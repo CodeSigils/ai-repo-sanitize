@@ -135,6 +135,49 @@ class EndToEndRewriteTest(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(tree, report.after_tree)
 
+    def test_backup_preserves_local_only_refs(self) -> None:
+        _git(self.work, "checkout", "-b", "local-only")
+        _git(self.work, "commit", "--allow-empty", "-m", "local", "-m",
+             "Co-authored-by: Codex <codex@example.com>")
+        old = git_utils.git(self.work, "rev-parse", "HEAD").stdout.strip()
+        _git(self.work, "checkout", "master")
+        backup = self.root / "backup-local.git"
+        pipeline.run_rewrite(RewritePlan(work_dir=self.work, branch="master",
+                                        remote_url=str(self.bare), backup_dir=backup))
+        saved = git_utils.git(backup, "rev-parse", "refs/sanitize-backup/heads/local-only")
+        self.assertEqual(saved.stdout.strip(), old)
+        self.assertNotEqual(git_utils.git(self.work, "rev-parse", "local-only").stdout.strip(), old)
+
+    def test_ref_added_after_backup_is_not_rewritten(self) -> None:
+        preview = git_utils.preview_matches
+
+        def add_ref(work: Path) -> list[tuple[str, str]]:
+            result = preview(work)
+            _git(work, "branch", "added-after-backup")
+            return result
+
+        old = git_utils.git(self.work, "rev-parse", "master").stdout.strip()
+        with (
+            mock.patch.object(git_utils, "preview_matches", side_effect=add_ref),
+            self.assertRaisesRegex(git_utils.GitError, "refs changed after backup"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                work_dir=self.work, branch="master", remote_url=str(self.bare),
+                backup_dir=self.root / "backup-drift.git",
+            ))
+        self.assertEqual(git_utils.git(self.work, "rev-parse", "master").stdout.strip(), old)
+        added = git_utils.git(self.work, "rev-parse", "added-after-backup").stdout.strip()
+        self.assertEqual(added, old)
+
+    def test_push_does_not_follow_local_tags(self) -> None:
+        _git(self.work, "tag", "-a", "local-only", "-m", "local tag")
+        _git(self.work, "config", "push.followTags", "true")
+        pipeline.run_rewrite(RewritePlan(work_dir=self.work, branch="master",
+                                        remote_url=str(self.bare),
+                                        backup_dir=self.root / "backup-tags.git", push=True))
+        tag = git_utils.git(self.bare, "show-ref", "--verify", "refs/tags/local-only", check=False)
+        self.assertNotEqual(tag.returncode, 0)
+
     def test_rewrite_without_backup_does_not_emit_phase_marker(self) -> None:
         plan = RewritePlan(work_dir=self.work, branch="master")
         report = pipeline.run_rewrite(plan)

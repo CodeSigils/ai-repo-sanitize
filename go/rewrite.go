@@ -118,6 +118,7 @@ func writeStateFile(backup string, fields map[string]any) error {
 func Rewrite(p Plan) (Report, error) {
 	r := Report{}
 	var expectedRemote, backupSource string
+	var backedUpRefs map[string]refInfo
 	work, err := absolute(p.Work)
 	if err != nil {
 		return r, err
@@ -181,6 +182,35 @@ func Rewrite(p Plan) (Report, error) {
 		if err := cloneMirror(p.Remote, backup); err != nil {
 			return r, err
 		}
+		backedUpRefs, err = refFingerprint(work)
+		if err != nil {
+			return r, err
+		}
+		backupRefs, err := refFingerprint(backup)
+		if err != nil {
+			return r, err
+		}
+		const prefix = "refs/sanitize-backup/"
+		for ref := range backupRefs {
+			if strings.HasPrefix(ref, prefix) {
+				return r, fmt.Errorf("backup contains reserved local snapshot namespace")
+			}
+		}
+		if _, err := git(backup, "-c", "core.hooksPath="+os.DevNull, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", work, "+refs/*:refs/sanitize-backup/*"); err != nil {
+			return r, fmt.Errorf("backup local refs: %w", err)
+		}
+		saved, err := refFingerprint(backup)
+		if err != nil {
+			return r, err
+		}
+		for ref, info := range backedUpRefs {
+			if saved[prefix+strings.TrimPrefix(ref, "refs/")].oid != info.oid {
+				return r, fmt.Errorf("local ref snapshot does not match backup: %s", ref)
+			}
+		}
+		if _, err := git(backup, "--no-replace-objects", "fsck", "--full", "--no-reflogs"); err != nil {
+			return r, fmt.Errorf("verify backup objects: %w", err)
+		}
 		if p.Push || p.Nudge {
 			backupSource, err = remoteURL(backup, false)
 			if err != nil {
@@ -232,6 +262,9 @@ func Rewrite(p Plan) (Report, error) {
 	beforeRefs, err := refFingerprint(work)
 	if err != nil {
 		return r, err
+	}
+	if backedUpRefs != nil && !sameRefFingerprint(backedUpRefs, beforeRefs) {
+		return r, fmt.Errorf("local refs changed after backup; refusing rewrite")
 	}
 	refs := make([]string, 0, len(beforeRefs))
 	for ref := range beforeRefs {
@@ -340,7 +373,7 @@ func Rewrite(p Plan) (Report, error) {
 		}); err != nil {
 			return r, err
 		}
-		if _, err := git(work, "push", "--force-with-lease="+ref+":"+expectedRemote, "origin", verifiedTip+":"+ref); err != nil {
+		if _, err := git(work, "push", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+ref+":"+expectedRemote, "origin", verifiedTip+":"+ref); err != nil {
 			return r, fmt.Errorf("git push failed; outcome may be unknown; inspect the remote before retrying: %w", err)
 		}
 		r.Pushed = true
@@ -662,7 +695,7 @@ func createScratch(work, scratch, expected string) error {
 
 func createScratchContext(ctx context.Context, work, scratch, expected string) error {
 	ref := "refs/heads/" + scratch
-	cmd := exec.CommandContext(ctx, "git", "-C", work, "push", "--porcelain", "--force-with-lease="+ref+":", "origin", expected+":"+ref)
+	cmd := exec.CommandContext(ctx, "git", "-C", work, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+ref+":", "origin", expected+":"+ref)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -683,7 +716,7 @@ func createScratchContext(ctx context.Context, work, scratch, expected string) e
 
 func deleteScratch(work, scratch, expected string) error {
 	ref := "refs/heads/" + scratch
-	_, err := git(work, "push", "--force-with-lease="+ref+":"+expected, "origin", ":"+ref)
+	_, err := git(work, "push", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+ref+":"+expected, "origin", ":"+ref)
 	if err != nil {
 		return fmt.Errorf("scratch deletion failed; outcome may be unknown; inspect %s: %w", ref, err)
 	}

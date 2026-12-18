@@ -43,7 +43,10 @@ def force_push(
         f"--force-with-lease=refs/heads/{branch}:{expected_remote}"
         if expected_remote is not None else "--force-with-lease"
     )
-    result = git(work, "push", lease, "origin", target, check=False)
+    result = git(
+        work, "push", "--no-follow-tags", "--recurse-submodules=no",
+        lease, "origin", target, check=False,
+    )
     if result.returncode:
         raise GitError(
             "git push failed; outcome may be unknown; inspect the remote before retrying: "
