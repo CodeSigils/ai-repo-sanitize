@@ -44,7 +44,7 @@ func applyBranchAndLightweightTagRewriteToSource(sourceDir, stagingDir string) (
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return RewriteEngineResult{}, err
 	}
-	head, err := engineHeadRef(sourceDir)
+	head, err := localHeadRef(sourceDir)
 	if err != nil {
 		return RewriteEngineResult{}, err
 	}
@@ -59,7 +59,7 @@ func applyBranchAndLightweightTagRewriteToSource(sourceDir, stagingDir string) (
 	if len(scope.Branches) == 0 {
 		return RewriteEngineResult{}, fmt.Errorf("no local branch refs found")
 	}
-	if err := engineRequireHeadInSnapshot(head, before); err != nil {
+	if err := requireHeadInSnapshot(head, before); err != nil {
 		return RewriteEngineResult{}, err
 	}
 
@@ -67,14 +67,14 @@ func applyBranchAndLightweightTagRewriteToSource(sourceDir, stagingDir string) (
 	if err != nil {
 		return RewriteEngineResult{}, err
 	}
-	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("HEAD changed during rewrite planning: %w", err)
 	}
 	updates, oldToNew, err := planBranchAndTagApply(sourceDir, stagingDir, before, branches, tags)
 	if err != nil {
 		return RewriteEngineResult{}, err
 	}
-	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("HEAD changed during apply verification: %w", err)
 	}
 	if err := requireCleanWorktree(sourceDir); err != nil {
@@ -109,14 +109,14 @@ func applyBranchAndLightweightTagRewriteToSource(sourceDir, stagingDir string) (
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("worktree changed before ref transaction (objects may have been transferred; refs were not updated): %w", err)
 	}
-	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("HEAD changed before ref transaction (objects may have been transferred; refs were not updated): %w", err)
 	}
 
 	if err := atomicUpdateRefs(sourceDir, updates); err != nil {
 		return RewriteEngineResult{}, err
 	}
-	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+	if err := requireHeadSnapshot(sourceDir, head); err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("post-apply HEAD verification failed (refs may have changed; verify before retry): %w; updates=%s", err, formatRefUpdates(updates))
 	}
 	if err := verifyPostApplyRefs(sourceDir, before, updates); err != nil {
@@ -274,7 +274,10 @@ func verifyBranchAndTagRewriteGraph(sourceDir, stagingDir string, before map[str
 	sourceStarts := []string{}
 	stagingStarts := []string{}
 	for _, ref := range scope.Branches {
-		res := branchByRef(branches, ref)
+		res, err := branchByRef(branches, ref)
+		if err != nil {
+			return nil, err
+		}
 		mappedTip, ok := oldToNew[res.OldTip]
 		if !ok {
 			return nil, fmt.Errorf("old tip %s missing from rewrite map (%s)", res.OldTip, ref)
@@ -292,7 +295,10 @@ func verifyBranchAndTagRewriteGraph(sourceDir, stagingDir string, before map[str
 		}
 	}
 	for _, ref := range scope.Tags {
-		res := tagByRefResult(tags, ref)
+		res, err := tagByRefResult(tags, ref)
+		if err != nil {
+			return nil, err
+		}
 		b := before[ref]
 		if b.oid != res.OldOID {
 			return nil, fmt.Errorf("snapshot target mismatch for %s: snapshot=%s result=%s", ref, b.oid, res.OldOID)
@@ -337,13 +343,8 @@ func verifyBranchAndTagRewriteGraph(sourceDir, stagingDir string, before map[str
 			}
 		}
 	}
-	// Also ensure all source-reachable commits are mappable (even if not in staging reachable due to bug).
-	for _, oldSHA := range sourceReachable {
-		if !sourceSeen[oldSHA] {
-			sourceSeen[oldSHA] = true
-			sourceNeed = append(sourceNeed, oldSHA)
-		}
-	}
+	// Only originals referenced by rewritten commits are needed for body/header
+	// comparison. Source-reachable mapping is validated below without object reads.
 	sourceObjs, err := readCommitObjectsBatch(sourceDir, sourceNeed)
 	if err != nil {
 		return nil, fmt.Errorf("read source commits: %w", err)
@@ -451,47 +452,24 @@ func verifyRefTip(dir, ref, want string) error {
 	return nil
 }
 
-func branchByRef(results []StagingRewriteResult, ref string) StagingRewriteResult {
+func branchByRef(results []StagingRewriteResult, ref string) (StagingRewriteResult, error) {
 	name := strings.TrimPrefix(ref, "refs/heads/")
 	for _, res := range results {
 		if res.Branch == name {
-			return res
+			return res, nil
 		}
 	}
-	return StagingRewriteResult{}
+	return StagingRewriteResult{}, fmt.Errorf("missing branch rewrite result for %s", ref)
 }
 
-func tagByRefResult(results []StagingTagRewriteResult, ref string) StagingTagRewriteResult {
+func tagByRefResult(results []StagingTagRewriteResult, ref string) (StagingTagRewriteResult, error) {
 	name := strings.TrimPrefix(ref, "refs/tags/")
 	for _, res := range results {
 		if res.Tag == ref || res.Tag == name {
-			return res
+			return res, nil
 		}
 	}
-	return StagingTagRewriteResult{}
-}
-
-func engineHeadRef(dir string) (string, error) {
-	out, err := git(dir, "symbolic-ref", "-q", "HEAD")
-	if err != nil {
-		return "", fmt.Errorf("cannot determine attached HEAD: %w", err)
-	}
-	ref := strings.TrimSuffix(string(out), "\n")
-	if !validBranchRef(ref) {
-		return "", fmt.Errorf("HEAD does not reference a supported local branch")
-	}
-	return ref, nil
-}
-
-func engineRequireHeadSnapshot(dir, expected string) error {
-	current, err := engineHeadRef(dir)
-	if err != nil {
-		return err
-	}
-	if current != expected {
-		return fmt.Errorf("HEAD changed: expected %s, got %s", expected, current)
-	}
-	return nil
+	return StagingTagRewriteResult{}, fmt.Errorf("missing tag rewrite result for %s", ref)
 }
 
 func engineUnsupportedScopeSummary(r RefScopeReport) string {
@@ -513,15 +491,6 @@ func engineUnsupportedScopeSummary(r RefScopeReport) string {
 	}
 	return strings.Join(parts, ",")
 }
-
-func engineRequireHeadInSnapshot(head string, refs map[string]refInfo) error {
-	ref, ok := refs[head]
-	if !ok || ref.symref != "" || !validLeaseOID(ref.oid) {
-		return fmt.Errorf("HEAD branch is absent or unsupported in ref snapshot: %s", head)
-	}
-	return nil
-}
-
 func verifyPostApplyRefs(sourceDir string, before map[string]refInfo, updates []refUpdate) error {
 	post, err := refFingerprint(sourceDir)
 	if err != nil {

@@ -221,6 +221,11 @@ func readCommitObjectsBatch(dir string, shas []string) ([]CommitObject, error) {
 			_ = cmd.Wait()
 			return nil, fmt.Errorf("git cat-file --batch: malformed header %q", headerLine)
 		}
+		if parts[0] != sha {
+			_ = stdout.Close()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("git cat-file --batch: unexpected object %q for %s", parts[0], sha)
+		}
 		if parts[1] != "commit" {
 			_ = stdout.Close()
 			_ = cmd.Wait()

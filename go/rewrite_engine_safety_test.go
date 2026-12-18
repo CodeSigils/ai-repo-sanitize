@@ -28,7 +28,7 @@ func engineFixture(t *testing.T) (string, map[string]refInfo, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := engineHeadRef(src)
+	head, err := localHeadRef(src)
 	if err != nil {
 		t.Fatal(err)
 	}
