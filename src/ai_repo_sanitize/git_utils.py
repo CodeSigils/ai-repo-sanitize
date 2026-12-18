@@ -41,6 +41,9 @@ def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProces
             text=True,
             capture_output=True,
         )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip()
+        raise GitError(f"git {args[0]} failed: {detail or f'exit {exc.returncode}'}") from exc
     except UnicodeDecodeError as exc:
         raise GitError(f"git output is not valid UTF-8: {' '.join(args)}") from exc
 

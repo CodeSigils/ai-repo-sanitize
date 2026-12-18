@@ -75,6 +75,22 @@ class ParserTests(unittest.TestCase):
 
 
 class ExitCodeTests(unittest.TestCase):
+    def test_failed_backup_clone_reports_git_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work = _repo_with_near_match(root)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                result = cli.main([
+                    "rewrite", "--path", str(work), "--branch", "main",
+                    "--remote-url", str(root / "missing.git"),
+                    "--backup-dir", str(root / "backup.git"),
+                ])
+            self.assertEqual(result, 1)
+            self.assertIn("git clone failed", stderr.getvalue())
+            self.assertIn("does not exist", stderr.getvalue())
+            self.assertNotIn("Traceback", stderr.getvalue())
+
     def test_check_inside_non_repo_exits_1(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(cli.main(["check", "--path", tmp]), 1)
