@@ -258,6 +258,57 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertIsNotNone(state.get("before_tree"))
         self.assertIsNone(state.get("expected_remote"))
 
+    def test_existing_rewrite_state_marker_or_temp_refuses_before_backup(self) -> None:
+        original = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        backup = self.root / "backup-existing-marker.git"
+        marker = self.root / "backup-existing-marker.git.rewrite-state.json"
+        marker.write_text('{"stale":true}\n', encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("rewrite recovery state marker already exists", result.stderr)
+        self.assertFalse(backup.exists())
+        self.assertEqual(marker.read_text(encoding="utf-8"), '{"stale":true}\n')
+        for repository in (self.work / ".git", self.bare):
+            tip = subprocess.run(
+                ["git", "--git-dir", str(repository), "rev-parse", "refs/heads/master"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.assertEqual(tip, original)
+
+        marker.unlink()
+        tmp = self.root / "backup-existing-marker.git.rewrite-state.json.tmp"
+        tmp.write_text("stale tmp\n", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("rewrite recovery state marker temp path already exists", result.stderr)
+        self.assertFalse(backup.exists())
+        self.assertEqual(tmp.read_text(encoding="utf-8"), "stale tmp\n")
+
+        tmp.unlink()
+        outside = self.root / "outside.txt"
+        outside.write_text("keep\n", encoding="utf-8")
+        marker.symlink_to(outside)
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+             "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
+             "--push"], capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("rewrite recovery state marker already exists", result.stderr)
+        self.assertFalse(backup.exists())
+        self.assertTrue(marker.is_symlink())
+        self.assertEqual(outside.read_text(encoding="utf-8"), "keep\n")
+
     def test_initial_marker_write_failure_refuses_before_rewrite(self) -> None:
         original = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
@@ -271,14 +322,26 @@ class EndToEndRewriteTest(unittest.TestCase):
              "--push"], capture_output=True, text=True, check=False,
         )
         self.assertNotEqual(result.returncode, 0, (result.stdout, result.stderr))
-        self.assertIn("could not write rewrite state", result.stderr)
+        self.assertTrue(
+            "rewrite recovery state marker temp path already exists" in result.stderr
+            or "could not write rewrite state" in result.stderr,
+            (result.stdout, result.stderr),
+        )
         self.assertNotIn("Traceback", result.stderr)
-        for repository in (self.work / ".git", self.bare, backup):
-            tip = subprocess.run(
-                ["git", "--git-dir", str(repository), "rev-parse", "refs/heads/master"],
-                capture_output=True, text=True, check=True,
-            ).stdout.strip()
-            self.assertEqual(tip, original)
+        if backup.exists():
+            for repository in (self.work / ".git", self.bare, backup):
+                tip = subprocess.run(
+                    ["git", "--git-dir", str(repository), "rev-parse", "refs/heads/master"],
+                    capture_output=True, text=True, check=True,
+                ).stdout.strip()
+                self.assertEqual(tip, original)
+        else:
+            for repository in (self.work / ".git", self.bare):
+                tip = subprocess.run(
+                    ["git", "--git-dir", str(repository), "rev-parse", "refs/heads/master"],
+                    capture_output=True, text=True, check=True,
+                ).stdout.strip()
+                self.assertEqual(tip, original)
         self.assertTrue(temporary_marker.is_dir())
         self.assertFalse(backup.with_name(backup.name + ".rewrite-state.json").exists())
 

@@ -8,6 +8,7 @@ when the caller passes ``push=True``.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -280,19 +281,51 @@ def _state_path(backup_dir: Path) -> Path:
     return backup.with_name(backup.name + ".rewrite-state.json")
 
 
+def _state_temp_path(backup_dir: Path) -> Path:
+    path = _state_path(backup_dir)
+    return path.with_name(path.name + ".tmp")
+
+
+def _require_no_existing_rewrite_state(backup_dir: Path) -> None:
+    marker = _state_path(backup_dir)
+    tmp = _state_temp_path(backup_dir)
+    if marker.exists() or marker.is_symlink():
+        raise PipelineError(
+            f"rewrite recovery state marker already exists: {marker}; "
+            "inspect or remove it only after confirming no rewrite is in progress"
+        )
+    if tmp.exists() or tmp.is_symlink():
+        raise PipelineError(
+            f"rewrite recovery state marker temp path already exists: {tmp}; "
+            "inspect or remove it only after confirming no rewrite is in progress"
+        )
+
+
 def _write_state(backup_dir: Path | None, **fields: object) -> None:
     if backup_dir is None:
         return
     path = _state_path(backup_dir)
     payload = {"version": 1, "backup_dir": str(backup_dir.resolve()), **fields}
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = _state_temp_path(backup_dir)
     data = json.dumps(payload, sort_keys=True) + "\n"
     try:
-        with tmp.open("w", encoding="utf-8") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
+        if (path.exists() or path.is_symlink()) and (path.is_symlink() or not path.is_file()):
+            raise PipelineError(
+                f"rewrite recovery state marker is not a regular file: {path}"
+            )
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
         os.replace(tmp, path)
+    except PipelineError:
+        raise
     except OSError as exc:
         raise PipelineError(
             f"could not write rewrite state for phase {fields.get('phase')!r} at {path}: {exc}; "
@@ -337,6 +370,7 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
 
     # Step 0 - mirror backup (the escape hatch). Refuse to overwrite one.
     if plan.backup_dir is not None:
+        _require_no_existing_rewrite_state(plan.backup_dir)
         backup = plan.backup_dir.resolve()
         if backup.exists():
             raise PipelineError(
