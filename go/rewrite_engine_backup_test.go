@@ -499,3 +499,63 @@ func TestRewriteBranchesAndTagsWithBackupRefusesPlannedRefCASMismatch(t *testing
 		t.Fatalf("expected local-apply-started/diverged recovery, got %+v", report)
 	}
 }
+
+func TestRewriteBranchesAndTagsWithBackupObjectTransferFailureKeepsOriginalRefs(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// Fail object transfer into source (hash-object -w) after the started marker
+	// has been written by the backup wrapper hook. No ref mutation should occur.
+	script := "#!/bin/sh\nset -eu\ncdir=\"\"; prev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-C\" ]; then cdir=\"$a\"; fi\n  if [ \"$a\" = \"hash-object\" ] && [ \"$cdir\" = " + strconv.Quote(src) + " ]; then\n    echo injected object-transfer failure >&2\n    exit 1\n  fi\n  prev=\"$a\"\ndone\nexec " + strconv.Quote(realGit) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || !strings.Contains(err.Error(), "transfer objects to source") {
+		t.Fatalf("expected object-transfer failure, got %v", err)
+	}
+	after, err := refFingerprint(src)
+	if err != nil || !sameRefFingerprint(before, after) {
+		t.Fatalf("source refs changed after object-transfer failure: %v", err)
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil || !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup changed: %v", err)
+	}
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v", err)
+	}
+	if state.Phase != "local-apply-started" || len(state.Entries) != len(before) {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	// Started marker exists but no refs moved; recovery must report original.
+	if report.Phase != "local-apply-started" || report.LocalRefs != "original" {
+		t.Fatalf("expected local-apply-started/original recovery, got %+v", report)
+	}
+}

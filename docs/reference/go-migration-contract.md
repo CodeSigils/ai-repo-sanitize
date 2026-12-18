@@ -172,11 +172,14 @@ rewrite refused, no recovery marker written), a new ref created outside the
 transaction after CAS apply (post-verify reports ref-set change /
 verify-before-retry uncertainty; backup preserved; `local-apply-started`
 marker preserved; recovery reports `local-apply-started`/`diverged`, not
-silent success), and a planned ref moved by a concurrent writer before the
+silent success), a planned ref moved by a concurrent writer before the
 CAS transaction (transaction fails atomically with no partial apply; writer's
 ref value preserved; tag/other planned refs unchanged; backup preserved;
 `local-apply-started` marker preserved; recovery reports
-`local-apply-started`/`diverged`). This does not prove crash/power-loss
+`local-apply-started`/`diverged`), and object-transfer failure after the
+`local-apply-started` marker but before ref mutation (source/backup refs
+unchanged; started marker preserved; recovery reports
+`local-apply-started`/`original`). This does not prove crash/power-loss
 durability, real-remote behavior, a write freeze/lock against concurrent
 writers, or all drift shapes.
 
