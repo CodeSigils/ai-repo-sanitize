@@ -245,13 +245,16 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 		return report, err
 	}
 	backupScope := classifyRefScope(backupFingerprint)
-	if backupScope.HasUnsupported || len(backupScope.Branches) == 0 {
+	if len(backupScope.Branches) == 0 || len(backupScope.Remotes) > 0 || len(backupScope.Notes) > 0 || len(backupScope.Replace) > 0 || len(backupScope.Symbolic) > 0 || len(backupScope.Other) > 0 {
 		return report, fmt.Errorf("unsupported backup ref scope")
 	}
 	backupRefs := make(map[string]ObservedRemoteRef, len(backupFingerprint))
 	for name, ref := range backupFingerprint {
-		if !validBranchRef(name) || !validLeaseOID(ref.oid) {
+		if !validBranchOrTagRef(name) || !validLeaseOID(ref.oid) {
 			return report, fmt.Errorf("invalid backup ref %q", name)
+		}
+		if ref.symref != "" {
+			return report, fmt.Errorf("symbolic backup ref not supported: %s", name)
 		}
 		backupRefs[name] = ObservedRemoteRef{OID: ref.oid, Symref: ref.symref}
 	}
@@ -283,7 +286,7 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 		report.LocalRefs = "matches-backup"
 		return report, nil
 	}
-	if _, err := PlanPublishLease(LocalApplyDryRun{Entries: state.Entries}, backupRefs); err != nil {
+	if _, err := planLocalRewriteLease(LocalApplyDryRun{Entries: state.Entries}, backupRefs); err != nil {
 		return localRecoveryReport{}, fmt.Errorf("recovery plan does not match backup: %w", err)
 	}
 	if len(refs) != len(state.Entries) {

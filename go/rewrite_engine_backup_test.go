@@ -1,0 +1,278 @@
+package sanitize
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestRewriteBranchesAndTagsWithBackupHappyPathAndRecovery(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "tag", "root-tag")
+	runGit(t, src, "commit", "--allow-empty", "-m", "feat\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "branch", "feature")
+	runGit(t, src, "tag", "feature-tag")
+	// local-only branch and tag (not merged into other refs beyond their own names)
+	runGit(t, src, "checkout", "-q", "-b", "local-only")
+	runGit(t, src, "commit", "--allow-empty", "-m", "local\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "local-only-tag")
+	runGit(t, src, "checkout", "-q", "master")
+
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	res, err := rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err != nil {
+		t.Fatalf("rewrite with backup: %v", err)
+	}
+	if len(res.Branches) != 3 || len(res.Tags) != 3 {
+		t.Fatalf("unexpected result: branches=%d tags=%d", len(res.Branches), len(res.Tags))
+	}
+
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup refs diverged from source snapshot")
+	}
+	if sameRefFingerprint(before, after) {
+		t.Fatalf("source refs unexpectedly unchanged")
+	}
+	for name, b := range before {
+		a, ok := after[name]
+		if !ok {
+			t.Fatalf("missing ref after rewrite: %s", name)
+		}
+		// All refs are in tx (changed or unchanged) and must exist; changed ones differ.
+		_ = b
+		_ = a
+	}
+	// No attribution remains in rewritten reachable history.
+	out := runGit(t, src, "log", "--all", "--format=%B")
+	for _, needle := range []string{"Co-authored-by:", "noreply@anthropic.com", "noreply@anthropic.com"} {
+		if strings.Contains(out, needle) {
+			t.Fatalf("attribution remained: %q in %q", needle, out)
+		}
+	}
+	// local-only tag and branch still exist and point at rewritten commits.
+	if _, err := git(src, "rev-parse", "--verify", "refs/heads/local-only^{commit}"); err != nil {
+		t.Fatalf("local-only branch missing: %v", err)
+	}
+	if _, err := git(src, "rev-parse", "--verify", "refs/tags/local-only-tag^{commit}"); err != nil {
+		t.Fatalf("local-only tag missing: %v", err)
+	}
+
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		WorkDir string                  `json:"work_dir"`
+		HeadRef string                  `json:"head_ref"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if state.Phase != "completed" || state.HeadRef != "refs/heads/master" || len(state.Entries) != len(before) {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	entriesByRef := map[string]LocalApplyDryRunEntry{}
+	for _, e := range state.Entries {
+		entriesByRef[e.Ref] = e
+	}
+	for ref, b := range before {
+		e, ok := entriesByRef[ref]
+		if !ok {
+			t.Fatalf("missing state entry for %s", ref)
+		}
+		if e.OldTip != b.oid || e.NewTip != after[ref].oid {
+			t.Fatalf("state entry mismatch for %s: %+v", ref, e)
+		}
+	}
+
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	if report.Phase != "completed" || report.LocalRefs != "rewritten" || report.HeadState != "matches" || report.WorktreeDirty {
+		t.Fatalf("unexpected recovery report: %+v", report)
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupRefusesExistingStateFiles(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"backup.git", "backup.git.rewrite-state.json", "backup.git.rewrite-state.json.tmp"} {
+		backup := filepath.Join(t.TempDir(), "backup.git")
+		path := filepath.Join(filepath.Dir(backup), name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".json") {
+			if err := os.WriteFile(path, []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+		if err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("expected refusal for %s, got %v", name, err)
+		}
+		after, err2 := refFingerprint(src)
+		if err2 != nil || !sameRefFingerprint(before, after) {
+			t.Fatalf("source changed after refusal: %v", err2)
+		}
+		got, err2 := os.ReadFile(path)
+		if err2 != nil || string(got) != "keep" && !strings.HasSuffix(name, "backup.git") {
+			// directory case has no "keep" content
+			if strings.HasSuffix(name, "backup.git") {
+				if _, statErr := os.Stat(path); statErr != nil {
+					t.Fatalf("existing path changed: %v", statErr)
+				}
+			} else {
+				t.Fatalf("existing file changed: %q %v", got, err2)
+			}
+		}
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupRecordsUncertainApply(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "failed")
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nupdate=0\nstdin=0\nfor a in \"$@\"; do [ \"$a\" != update-ref ] || update=1; [ \"$a\" != --stdin ] || stdin=1; done\nif [ \"$update\" = 1 ] && [ \"$stdin\" = 1 ] && [ ! -f %s ]; then : > %s; %s \"$@\"; exit 23; fi\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || !strings.Contains(err.Error(), "outcome uncertain") {
+		t.Fatalf("expected uncertain outcome, got %v", err)
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil || !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup changed: %v", err)
+	}
+	after, err := refFingerprint(src)
+	if err != nil || sameRefFingerprint(before, after) {
+		t.Fatalf("fixture did not apply transaction: %v", err)
+	}
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v", err)
+	}
+	if state.Phase != "local-apply-started" || len(state.Entries) != len(before) {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	entriesByRef := map[string]LocalApplyDryRunEntry{}
+	for _, e := range state.Entries {
+		entriesByRef[e.Ref] = e
+	}
+	for ref, b := range before {
+		e, ok := entriesByRef[ref]
+		if !ok || e.OldTip != b.oid || e.NewTip != after[ref].oid {
+			t.Fatalf("entry mismatch for %s: ok=%v entry=%+v after=%+v", ref, ok, e, after[ref])
+		}
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	if report.LocalRefs != "rewritten" {
+		t.Fatalf("expected rewritten local refs after uncertain tx, got %+v", report)
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupFailsBeforeApplyIfMarkerCannotBeWritten(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, src, "tag", "root-tag")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	marker := filepath.Join(bin, "triggered")
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do if [ \"$a\" = rev-list ] && [ ! -f %s ]; then : > %s; /bin/mkdir %s; break; fi; done\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(marker), strconv.Quote(backup+".rewrite-state.json.tmp"), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || !strings.Contains(err.Error(), "local-apply-started") {
+		t.Fatalf("expected marker failure, got %v", err)
+	}
+	for _, repo := range []string{src, backup} {
+		refs, err := refFingerprint(repo)
+		if err != nil || !sameRefFingerprint(before, refs) {
+			t.Fatalf("refs changed in %s: %v", repo, err)
+		}
+	}
+	data, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Phase string `json:"phase"`
+	}
+	if err := json.Unmarshal(data, &state); err != nil || state.Phase != "backup-ready" {
+		t.Fatalf("unexpected marker %s: %v", data, err)
+	}
+}

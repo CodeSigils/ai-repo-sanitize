@@ -153,8 +153,27 @@ Evidence (disposable fixtures, local only): `go/rewrite_engine_test.go`,
 multiple branches, a merge, and a tag-only ancestor; compares reachable graphs,
 ordered parents, trees, messages, headers, and tag targets; failure injection
 asserts object-transfer failure leaves refs unchanged and ref-transaction
-failure reports recovery/uncertainty). No real-remote/network, crash/power-loss,
-concurrent-writer-beyond-tested-CAS, or new-ref-creation-freeze proof.
+failure reports recovery/uncertainty).
+
+Backup/recovery orchestration (2026-12-18, experimental, non-wired, disposable
+local repos): `rewriteBranchesAndLightweightTagsWithBackup` composes
+mirror-backup creation, backup/snapshot verification,
+`backup-ready`/`local-apply-started`/`completed` recovery markers, and the
+branch+tag engine apply hook (marker written before object/ref mutation).
+`inspectLocalRewriteRecovery` accepts branch+tag ref scopes for local rewrite
+recovery validation. Evidence: `go/rewrite_engine_backup_test.go` covers the
+happy path with local-only branch/tag plus recovery classification, existing
+marker/tmp-path refusal without mutation, uncertain ref-transaction outcome
+(backup preserved, `local-apply-started` marker recorded, recovery reports
+rewritten local refs), and marker-write failure before apply (`backup-ready`
+only, source/backup refs unchanged). This does not prove crash/power-loss
+durability, real-remote behavior, concurrent-writer safety, or snapshot-drift
+injection during backup creation for this branch+tag path.
+
+Still missing before any wiring/cutover consideration: crash/power-loss proof,
+real-remote/network proof, new-ref-creation freeze, broader concurrent-writer
+proof, snapshot-drift injection during backup creation for this branch+tag path,
+and all migration completion gates.
 
 ## Migration completion gates
 

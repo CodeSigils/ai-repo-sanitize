@@ -375,59 +375,67 @@ func PlanLocalPublishLeaseDryRun(sourceDir, observedRemoteDir string) (LocalPubl
 // observed OID matches the local pre-rewrite old tip (the expected lease).
 // Unchanged refs are lease-checked too. No network fetch, no push, no mutation.
 func PlanPublishLease(dryRun LocalApplyDryRun, observedRemote map[string]ObservedRemoteRef) (PublishLeasePlan, error) {
+	return planPublishLease(dryRun, observedRemote, validBranchRef, "publish lease")
+}
+
+func planLocalRewriteLease(dryRun LocalApplyDryRun, observed map[string]ObservedRemoteRef) (PublishLeasePlan, error) {
+	return planPublishLease(dryRun, observed, validBranchOrTagRef, "local rewrite lease")
+}
+
+func planPublishLease(dryRun LocalApplyDryRun, observedRemote map[string]ObservedRemoteRef, validRef func(string) bool, label string) (PublishLeasePlan, error) {
 	if len(dryRun.Entries) == 0 {
-		return PublishLeasePlan{}, fmt.Errorf("publish lease requires at least one dry-run entry")
+		return PublishLeasePlan{}, fmt.Errorf("%s requires at least one dry-run entry", label)
 	}
 	seen := map[string]bool{}
 	entries := make([]PublishLeaseEntry, 0, len(dryRun.Entries))
 	for _, e := range dryRun.Entries {
 		ref := e.Ref
 		if ref == "" {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: dry-run entry has empty ref")
+			return PublishLeasePlan{}, fmt.Errorf("%s: dry-run entry has empty ref", label)
 		}
-		if !validBranchRef(ref) {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: unsupported ref %q", ref)
+		if !validRef(ref) {
+			return PublishLeasePlan{}, fmt.Errorf("%s: unsupported ref %q", label, ref)
 		}
 		if strings.TrimSpace(e.OldTip) == "" || strings.TrimSpace(e.NewTip) == "" {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing tip for %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: missing tip for %s", label, ref)
 		}
 		if !validLeaseOID(e.OldTip) || !validLeaseOID(e.NewTip) {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: invalid SHA-1 tip for %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: invalid SHA-1 tip for %s", label, ref)
 		}
 		if e.Status != "changed" && e.Status != "unchanged" {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: invalid status %q for %s", e.Status, ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: invalid status %q for %s", label, e.Status, ref)
 		}
 		if e.Status == "changed" && e.OldTip == e.NewTip {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: changed entry has identical tips for %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: changed entry has identical tips for %s", label, ref)
 		}
 		if e.Status == "unchanged" && e.OldTip != e.NewTip {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: unchanged entry has different tips for %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: unchanged entry has different tips for %s", label, ref)
 		}
 		if seen[ref] {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: duplicate dry-run ref %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: duplicate dry-run ref %s", label, ref)
 		}
 		seen[ref] = true
 		obs, ok := observedRemote[ref]
 		if !ok {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing observed remote ref %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: missing observed remote ref %s", label, ref)
 		}
 		if strings.TrimSpace(obs.Symref) != "" {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: symbolic remote ref not supported %s -> %s", ref, obs.Symref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: symbolic remote ref not supported %s -> %s", label, ref, obs.Symref)
 		}
 		if strings.TrimSpace(obs.OID) == "" {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: missing observed remote oid for %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: missing observed remote oid for %s", label, ref)
 		}
 		if !validLeaseOID(obs.OID) {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: invalid observed SHA-1 oid for %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: invalid observed SHA-1 oid for %s", label, ref)
 		}
 		if obs.OID != e.OldTip {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease mismatch for %s: expected remote old tip %s, observed %s", ref, e.OldTip, obs.OID)
+			return PublishLeasePlan{}, fmt.Errorf("%s mismatch for %s: expected remote old tip %s, observed %s", label, ref, e.OldTip, obs.OID)
 		}
 		entries = append(entries, PublishLeaseEntry{Ref: ref, ExpectedRemoteOID: e.OldTip, NewTip: e.NewTip, Status: e.Status})
 	}
 	for ref := range observedRemote {
 		if !seen[ref] {
-			return PublishLeasePlan{}, fmt.Errorf("publish lease: unexpected observed remote ref %s", ref)
+			return PublishLeasePlan{}, fmt.Errorf("%s: unexpected observed remote ref %s", label, ref)
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Ref < entries[j].Ref })
@@ -439,7 +447,19 @@ func validLeaseOID(oid string) bool {
 }
 
 func validBranchRef(ref string) bool {
-	if !strings.HasPrefix(ref, "refs/heads/") || strings.HasSuffix(ref, ".") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") {
+	return validRefWithPrefix(ref, "refs/heads/")
+}
+
+func validTagRef(ref string) bool {
+	return validRefWithPrefix(ref, "refs/tags/")
+}
+
+func validBranchOrTagRef(ref string) bool {
+	return validBranchRef(ref) || validTagRef(ref)
+}
+
+func validRefWithPrefix(ref, prefix string) bool {
+	if !strings.HasPrefix(ref, prefix) || strings.HasSuffix(ref, ".") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") {
 		return false
 	}
 	for _, c := range ref {

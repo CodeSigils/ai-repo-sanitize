@@ -32,6 +32,15 @@ type RewriteEngineResult struct {
 //
 // It does not publish, does not wire Rewrite()/CLI, and is not a cutover path.
 func applyBranchAndLightweightTagRewriteToSource(sourceDir, stagingDir string) (RewriteEngineResult, error) {
+	return applyBranchAndLightweightTagRewriteToSourceWithHook(sourceDir, stagingDir, nil)
+}
+
+// BranchTagRewriteBeforeApply is called after the engine has verified the
+// snapshot-bound plan and before any object/ref mutation. It may persist a
+// recovery marker; returning an error aborts before mutation.
+type BranchTagRewriteBeforeApply func(entries []LocalApplyDryRunEntry, result RewriteEngineResult) error
+
+func applyBranchAndLightweightTagRewriteToSourceWithHook(sourceDir, stagingDir string, beforeApply BranchTagRewriteBeforeApply) (RewriteEngineResult, error) {
 	if err := requireIsolatedStagingEnvironment(); err != nil {
 		return RewriteEngineResult{}, err
 	}
@@ -79,6 +88,20 @@ func applyBranchAndLightweightTagRewriteToSource(sourceDir, stagingDir string) (
 	}
 	if err := requireCleanWorktree(sourceDir); err != nil {
 		return RewriteEngineResult{}, fmt.Errorf("worktree changed during apply verification: %w", err)
+	}
+
+	entries := make([]LocalApplyDryRunEntry, 0, len(updates))
+	for _, u := range updates {
+		status := "changed"
+		if u.Old == u.New {
+			status = "unchanged"
+		}
+		entries = append(entries, LocalApplyDryRunEntry{Ref: u.Ref, OldTip: u.Old, NewTip: u.New, Status: status})
+	}
+	if beforeApply != nil {
+		if err := beforeApply(entries, RewriteEngineResult{Branches: branches, Tags: tags}); err != nil {
+			return RewriteEngineResult{}, err
+		}
 	}
 
 	// Transfer needed rewritten commit objects before ref mutation. This mutates
