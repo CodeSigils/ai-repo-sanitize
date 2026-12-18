@@ -165,15 +165,15 @@ recovery validation. Evidence: `go/rewrite_engine_backup_test.go` covers the
 happy path with local-only branch/tag plus recovery classification, existing
 marker/tmp-path refusal without mutation, uncertain ref-transaction outcome
 (backup preserved, `local-apply-started` marker recorded, recovery reports
-rewritten local refs), and marker-write failure before apply (`backup-ready`
-only, source/backup refs unchanged). This does not prove crash/power-loss
-durability, real-remote behavior, concurrent-writer safety, or snapshot-drift
-injection during backup creation for this branch+tag path.
+rewritten local refs), marker-write failure before apply (`backup-ready`
+only, source/backup refs unchanged), and source-ref snapshot drift detected
+during backup creation (fake-git clone hook adds a source ref after clone;
+rewrite refused, no recovery marker written). This does not prove crash/power-loss
+durability, real-remote behavior, concurrent-writer safety, or all drift shapes.
 
 Still missing before any wiring/cutover consideration: crash/power-loss proof,
 real-remote/network proof, new-ref-creation freeze, broader concurrent-writer
-proof, snapshot-drift injection during backup creation for this branch+tag path,
-and all migration completion gates.
+proof, and all migration completion gates.
 
 ## Migration completion gates
 

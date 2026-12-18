@@ -276,3 +276,52 @@ func TestRewriteBranchesAndTagsWithBackupFailsBeforeApplyIfMarkerCannotBeWritten
 		t.Fatalf("unexpected marker %s: %v", data, err)
 	}
 }
+
+func TestRewriteBranchesAndTagsWithBackupRefusesSnapshotDriftDuringBackup(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	runGit(t, src, "tag", "root-tag")
+	before, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "drifted")
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	// Intercept clone: run real clone, then create a new source ref so the
+	// post-clone snapshot comparison detects drift before rewrite.
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nfor a in \"$@\"; do\n  if [ \"$a\" = clone ] && [ ! -f %s ]; then\n    %s \"$@\"\n    : > %s\n    %s -C %s branch drifted-branch\n    exit 0\n  fi\ndone\nexec %s \"$@\"\n", strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(marker), strconv.Quote(realGit), strconv.Quote(src), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(src, backup)
+	if err == nil || !strings.Contains(err.Error(), "changed during backup") {
+		t.Fatalf("expected drift refusal, got %v", err)
+	}
+	// Source gained the drift ref (mutation happened), but original refs must remain.
+	after, err := refFingerprint(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range before {
+		got, ok := after[name]
+		if !ok || got != want {
+			t.Fatalf("original ref changed: %s got=%+v want=%+v", name, got, want)
+		}
+	}
+	if _, ok := after["refs/heads/drifted-branch"]; !ok {
+		t.Fatalf("fixture did not create drift ref")
+	}
+	// No rewrite recovery state should be written before the backup is accepted.
+	if _, err := os.Lstat(backup + ".rewrite-state.json"); !os.IsNotExist(err) {
+		t.Fatalf("unexpected state marker: %v", err)
+	}
+}
