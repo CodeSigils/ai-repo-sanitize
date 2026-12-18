@@ -1015,6 +1015,21 @@ func TestRewriteBranchesAndTagsWithBackupInterruptionAfterLockBeforeBackupReady(
 	if !sameRefFingerprint(before, sourceRefs) {
 		t.Fatalf("source refs changed: before=%v after=%v", before, sourceRefs)
 	}
+	// Recovery must be inspectable (no auto-cleanup): lock present, backup/marker missing.
+	report, err := inspectLocalRewriteRecovery(source, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery after lock-held interruption: %v", err)
+	}
+	if !report.LockPresent || report.LockGuidance == "" {
+		t.Fatalf("expected lock present with guidance, got %+v", report)
+	}
+	if report.Phase != "lock-held-backup-missing" || report.LocalRefs != "unknown" || report.HeadState != "unknown" {
+		t.Fatalf("expected lock-held-backup-missing/unknown report, got %+v", report)
+	}
+	if !strings.Contains(report.LockMetadataError, "inspect backup") {
+		t.Fatalf("expected backup-missing detail, got %+v", report)
+	}
+
 	// Subsequent attempt must refuse fail-closed (lock and/or partial backup path exists).
 	_, err = rewriteBranchesAndLightweightTagsWithBackup(source, backup)
 	if err == nil {

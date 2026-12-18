@@ -163,6 +163,32 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 	}
 	backup, err := filepath.EvalSymlinks(backupDir)
 	if err != nil {
+		// Lock-held interruption can leave lock present before backup dir exists.
+		lockPath := rewriteLockPath(backupDir)
+		if _, lerr := os.Lstat(lockPath); lerr == nil {
+			report.LockPresent = true
+			report.LockPath = lockPath
+			report.LockGuidance = "lock present: do not auto-delete; inspect refs, markers, and process evidence; remove manually only after confirming no active rewrite owns it"
+			b, readErr := os.ReadFile(lockPath)
+			if readErr != nil {
+				report.LockMetadataError = fmt.Sprintf("read rewrite lock: %v", readErr)
+			} else {
+				var lockInfo rewriteLockInfo
+				if jerr := json.Unmarshal(b, &lockInfo); jerr != nil {
+					report.LockMetadataError = fmt.Sprintf("parse rewrite lock: %v", jerr)
+				} else {
+					report.LockReadable = true
+				}
+			}
+			report.Phase = "lock-held-backup-missing"
+			report.LocalRefs = "unknown"
+			report.HeadState = "unknown"
+			if report.LockMetadataError != "" {
+				report.LockMetadataError += "; "
+			}
+			report.LockMetadataError += fmt.Sprintf("inspect backup: %v", err)
+			return report, nil
+		}
 		return report, fmt.Errorf("resolve backup: %w", err)
 	}
 	lockPath := rewriteLockPath(backup)
