@@ -118,6 +118,44 @@ an independently verified tree for every rewritten commit or ref. Go's added
 branch-tip check is stricter but does not close that broader gap. These are
 contract questions for a deliberate safety review.
 
+### Experimental local branch+tag rewrite engine (non-wired, no cutover)
+
+`go/rewrite_engine.go::applyBranchAndLightweightTagRewriteToSource` is a
+disposable-repo, local-only experimental path. It is not wired into `Rewrite()`
+or the CLI and does not authorize cutover.
+
+Intentional differences from the canonical Python/filter-repo path:
+
+- **Scope (narrower, fail-closed):** rewrites only local `refs/heads/*` and
+  lightweight commit tags whose targets are commits. Refuses remotes, notes,
+  replace refs, symbolic refs, other refs, and annotated/non-commit tags.
+  Python/filter-repo behavior for unsupported shapes is not claimed equivalent.
+- **Preconditions (stricter):** requires a clean worktree, attached non-unborn
+  HEAD bound across planning/verification/transaction, isolated staging
+  environment, and no snapshot drift. These are safety gates, not parity claims.
+- **Apply shape:** verifies the full union of branch-reachable and tag-reachable
+  rewritten commit graphs (including tag-only ancestry) before mutation,
+  transfers rewritten commit objects before ref updates, then applies one
+  compare-and-swap `git update-ref` transaction over all known in-scope refs
+  (including unchanged refs). It cannot freeze creation of new refs outside the
+  transaction.
+- **Failure/uncertainty contract:** object-read/transfer failures occur before
+  ref mutation and leave refs unchanged (objects may already have been
+  transferred; error states this boundary where applicable). Ref-transaction
+  command failure is reported as uncertain (`refs may have changed; verify
+  before retry`) because git may commit a transaction before reporting error.
+  Post-apply verification also reports uncertainty.
+
+Evidence (disposable fixtures, local only): `go/rewrite_engine_test.go`,
+`go/rewrite_engine_safety_test.go`,
+`go/rewrite_engine_e2e_differential_test.go::TestApplyBranchAndTagRewriteDifferentialWithPythonOracle_E2E`
+(differential vs Python `rewrite_messages` oracle on equivalent repos with
+multiple branches, a merge, and a tag-only ancestor; compares reachable graphs,
+ordered parents, trees, messages, headers, and tag targets; failure injection
+asserts object-transfer failure leaves refs unchanged and ref-transaction
+failure reports recovery/uncertainty). No real-remote/network, crash/power-loss,
+concurrent-writer-beyond-tested-CAS, or new-ref-creation-freeze proof.
+
 ## Migration completion gates
 
 The advisory documentation-coverage checker has an experimental Go port at
