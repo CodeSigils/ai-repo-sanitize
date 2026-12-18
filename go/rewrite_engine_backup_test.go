@@ -1417,3 +1417,46 @@ func TestRewriteBranchesAndTagsWithBackupReleasesLockOnPreMutationFailure(t *tes
 		t.Fatalf("lock should be released on pre-mutation failure, stat err=%v", err)
 	}
 }
+
+func TestInspectLocalRewriteRecoveryReportsLockMetadataProblems(t *testing.T) {
+	src := t.TempDir()
+	runGit(t, src, "init", "-q", "--initial-branch", "master")
+	runGit(t, src, "config", "user.name", "Test")
+	runGit(t, src, "config", "user.email", "test@example.invalid")
+	runGit(t, src, "commit", "--allow-empty", "-m", "root")
+	backup := filepath.Join(t.TempDir(), "backup.git")
+	if _, err := rewriteBranchesAndLightweightTagsWithBackup(src, backup); err != nil {
+		t.Fatalf("rewrite with backup: %v", err)
+	}
+	lockPath := rewriteLockPath(backup)
+	bad := rewriteLockInfo{Version: 2, SourceDir: "/wrong", BackupDir: "/wrong", HeadRef: "refs/heads/nope", PID: 1, Host: "h", CreatedAt: "now"}
+	b, err := json.Marshal(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, append(b, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	if !report.LockPresent || !report.LockReadable || !strings.Contains(report.LockMetadataError, "lock metadata mismatch") {
+		t.Fatalf("expected metadata mismatch report, got %+v", report)
+	}
+	for _, want := range []string{"version=2", "backup_dir", "source_dir", "head_ref"} {
+		if !strings.Contains(report.LockMetadataError, want) {
+			t.Fatalf("missing %q in %q", want, report.LockMetadataError)
+		}
+	}
+	if err := os.WriteFile(lockPath, []byte("{not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err = inspectLocalRewriteRecovery(src, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery unreadable: %v", err)
+	}
+	if !report.LockPresent || report.LockReadable || !strings.Contains(report.LockMetadataError, "parse rewrite lock") {
+		t.Fatalf("expected parse error report, got %+v", report)
+	}
+}

@@ -15,12 +15,14 @@ import (
 // localRecoveryReport describes observed local refs only. It is not a recovery
 // command, an atomic snapshot, or evidence of remote state.
 type localRecoveryReport struct {
-	Phase         string
-	LocalRefs     string // matches-backup, original, rewritten, unchanged, mixed, or diverged
-	HeadState     string // matches, changed, or detached
-	WorktreeDirty bool
-	LockPresent   bool
-	LockPath      string
+	Phase             string
+	LocalRefs         string // matches-backup, original, rewritten, unchanged, mixed, or diverged
+	HeadState         string // matches, changed, or detached
+	WorktreeDirty     bool
+	LockPresent       bool
+	LockPath          string
+	LockReadable      bool
+	LockMetadataError string
 }
 
 type localPublishRecoveryReport struct {
@@ -164,8 +166,17 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 	}
 	lockPath := rewriteLockPath(backup)
 	report.LockPath = lockPath
+	var lockInfo rewriteLockInfo
 	if _, err := os.Lstat(lockPath); err == nil {
 		report.LockPresent = true
+		b, readErr := os.ReadFile(lockPath)
+		if readErr != nil {
+			report.LockMetadataError = fmt.Sprintf("read rewrite lock: %v", readErr)
+		} else if err := json.Unmarshal(b, &lockInfo); err != nil {
+			report.LockMetadataError = fmt.Sprintf("parse rewrite lock: %v", err)
+		} else {
+			report.LockReadable = true
+		}
 	} else if !os.IsNotExist(err) {
 		return report, fmt.Errorf("inspect rewrite lock: %w", err)
 	}
@@ -249,6 +260,24 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 		report.HeadState = "matches"
 	} else {
 		report.HeadState = "changed"
+	}
+	if report.LockPresent && report.LockReadable {
+		var mismatches []string
+		if lockInfo.Version != 1 {
+			mismatches = append(mismatches, fmt.Sprintf("version=%d", lockInfo.Version))
+		}
+		if lockInfo.BackupDir != backup {
+			mismatches = append(mismatches, "backup_dir")
+		}
+		if lockInfo.SourceDir != source {
+			mismatches = append(mismatches, "source_dir")
+		}
+		if lockInfo.HeadRef != state.HeadRef {
+			mismatches = append(mismatches, "head_ref")
+		}
+		if len(mismatches) > 0 {
+			report.LockMetadataError = "lock metadata mismatch: " + strings.Join(mismatches, ", ")
+		}
 	}
 	backupFingerprint, err := refFingerprint(backup)
 	if err != nil {

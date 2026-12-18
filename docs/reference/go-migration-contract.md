@@ -222,7 +222,7 @@ Write-freeze / admissibility-gate design (partially implemented for experimental
 
 - **Goal:** deny or fail closed on concurrent mutating ref writers during the backup→apply window, rather than detecting only some races after the fact. Detection (CAS/post-verify) remains required; the gate is an additional precondition, not a replacement.
 - **Implemented (non-wired, backup-wrapped path only):** `rewriteBranchesAndLightweightTagsWithBackup*` creates `<backup>.rewrite.lock` atomically (`O_CREATE|O_EXCL`) with JSON metadata (source/backup/head/pid/host/time) before snapshot/backup work; refuses if lock/state/backup paths already exist or lock cannot be written; records lock path+metadata in backup-ready/local-apply-started/completed markers; releases lock only on completed success or pre-started/pre-mutation abort; keeps lock on uncertain apply. `inspectLocalRewriteRecovery` reports lock presence/path without auto-delete.
-- **Remaining design/gaps:** stale-lock policy must be explicit and evidence-based (no silent break/removal on uncertainty); crash windows around lock/marker creation are unproven; recovery inspection does not yet validate lock metadata consistency against marker metadata; no proof the lock prevents external writers outside this process; core engine apply path remains lockless. Any wiring needs deterministic tests for stale-lock handling, crash-between-lock-and-marker windows, and interaction with existing recovery markers.
+- **Remaining design/gaps:** stale-lock policy must be explicit and evidence-based (no silent break/removal on uncertainty); crash windows around lock/marker creation are unproven; recovery inspection validates/reports lock metadata readability and consistency against backup/source/marker head (mismatch/read errors reported as evidence; no auto-delete/auto-cleanup) — but there is still no stale-lock cleanup procedure and no proof the lock prevents external writers outside this process; core engine apply path remains lockless. Any wiring needs deterministic tests for stale-lock handling, crash-between-lock-and-marker windows, and interaction with existing recovery markers.
 - **Non-goals / not proof:** this lock does not replace CAS old-value checks, full in-scope post-verify, backup identity/snapshot checks, or inspect-before-retry. It does not prove crash/power-loss/fsync durability, real-remote/network behavior, or absence of object-store/pack/gc races.
 
 Composition boundary (not wired): `rewriteBranchesAndLightweightTagsWithBackup`
@@ -312,9 +312,10 @@ object-transfer, and mid-tx process-kill evidence exists, plus bounded
 process-kill after lock acquisition but before backup-ready marker; kill timing
 is not deterministic and there is no fsync/power-cut/object-store-corruption
 proof), real-remote/network proof, incomplete write-freeze/lock coverage (backup
-path has an atomic lock guard but no stale-lock cleanup policy, lock/marker
-crash windows are only partially evidenced, core apply path is lockless, and no
-proof prevents external writers outside this process), no proof for other
+path has an atomic lock guard and recovery reports lock metadata
+readability/consistency, but no stale-lock cleanup policy, lock/marker crash
+windows are only partially evidenced, core apply path is lockless, and no proof
+prevents external writers outside this process), no proof for other
 concurrent-writer/drift windows beyond the covered CAS-mismatch and post-verify
 new-ref cases, and all migration completion gates.
 
