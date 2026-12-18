@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -745,5 +746,251 @@ func TestRewriteBranchesAndTagsWithBackupInterruptionAfterStartedMarker(t *testi
 	}
 	if rep.LocalRefs != "original" {
 		t.Fatalf("recovery local refs=%q want original (interrupted before mutation)", rep.LocalRefs)
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupInterruptionDuringObjectTransfer(t *testing.T) {
+	// Bounded interruption evidence (not power-loss/fsync durability): kill the
+	// helper process group while the source-repo object transfer (hash-object)
+	// command is running, after local-apply-started marker was written. Refs must
+	// remain original (transaction not started); backup unchanged; recovery
+	// reports local-apply-started/original. Objects may have been partially/fully
+	// written (object storage mutation is pre-ref-tx by design).
+	if os.Getenv("AI_REPO_SANITIZE_BT_TRANSFER_HELPER") == "1" {
+		source := os.Getenv("AI_REPO_SANITIZE_BT_SOURCE")
+		backup := os.Getenv("AI_REPO_SANITIZE_BT_BACKUP")
+		_, err := rewriteBranchesAndLightweightTagsWithBackup(source, backup)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := t.TempDir()
+	runGit(t, source, "init")
+	runGit(t, source, "config", "user.name", "Test")
+	runGit(t, source, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(source, "f.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, source, "add", "f.txt")
+	runGit(t, source, "commit", "-m", "subject\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, source, "tag", "v1")
+	before, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "mirror.git")
+	ready := filepath.Join(t.TempDir(), "ready")
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nhash=0\nwrite=0\nstdinpaths=0\ntarget=0\nfor a in \"$@\"; do [ \"$a\" != hash-object ] || hash=1; [ \"$a\" != -w ] || write=1; [ \"$a\" != --stdin-paths ] || stdinpaths=1; [ \"$a\" != %s ] || target=1; done\nif [ \"$hash\" = 1 ] && [ \"$write\" = 1 ] && [ \"$stdinpaths\" = 1 ] && [ \"$target\" = 1 ] && [ ! -f %s ]; then : > %s; %s \"$@\" & child=$!; wait $child; exit $?; fi\nexec %s \"$@\"\n", strconv.Quote(source), strconv.Quote(ready), strconv.Quote(ready), strconv.Quote(realGit), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(exe, "-test.run=TestRewriteBranchesAndTagsWithBackupInterruptionDuringObjectTransfer$", "-test.count=1")
+	cmd.Env = append(os.Environ(),
+		"AI_REPO_SANITIZE_BT_TRANSFER_HELPER=1",
+		"AI_REPO_SANITIZE_BT_SOURCE="+source,
+		"AI_REPO_SANITIZE_BT_BACKUP="+backup,
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		t.Fatalf("helper did not reach ready state: %v\n%s", err, out.String())
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = cmd.Wait()
+
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatalf("read state after interruption: %v\n%s", err, out.String())
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v\n%s", err, out.String())
+	}
+	if state.Phase != "local-apply-started" {
+		t.Fatalf("state phase=%q want local-apply-started\n%s", state.Phase, out.String())
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup refs changed after interrupted transfer")
+	}
+	sourceRefs, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, sourceRefs) {
+		t.Fatalf("source refs changed during interrupted object transfer: before=%v after=%v", before, sourceRefs)
+	}
+	rep, err := inspectLocalRewriteRecovery(source, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	if rep.Phase != "local-apply-started" || rep.LocalRefs != "original" {
+		t.Fatalf("recovery=%+v want local-apply-started/original", rep)
+	}
+}
+
+func TestRewriteBranchesAndTagsWithBackupInterruptionDuringRefTransaction(t *testing.T) {
+	// Bounded interruption evidence (not power-loss/fsync durability): kill the
+	// helper process group while git update-ref --stdin transaction is running.
+	// Atomic tx means refs should be original or fully applied; started marker is
+	// preserved; backup unchanged; recovery must report local-apply-started.
+	if os.Getenv("AI_REPO_SANITIZE_BT_TX_HELPER") == "1" {
+		source := os.Getenv("AI_REPO_SANITIZE_BT_SOURCE")
+		backup := os.Getenv("AI_REPO_SANITIZE_BT_BACKUP")
+		_, err := rewriteBranchesAndLightweightTagsWithBackup(source, backup)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := t.TempDir()
+	runGit(t, source, "init")
+	runGit(t, source, "config", "user.name", "Test")
+	runGit(t, source, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(source, "f.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, source, "add", "f.txt")
+	runGit(t, source, "commit", "-m", "subject\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+	runGit(t, source, "tag", "v1")
+	before, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "mirror.git")
+	ready := filepath.Join(t.TempDir(), "ready")
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\nupdate=0\nstdin=0\ntarget=0\nfor a in \"$@\"; do [ \"$a\" != update-ref ] || update=1; [ \"$a\" != --stdin ] || stdin=1; [ \"$a\" != %s ] || target=1; done\nif [ \"$update\" = 1 ] && [ \"$stdin\" = 1 ] && [ \"$target\" = 1 ] && [ ! -f %s ]; then : > %s; %s \"$@\" & child=$!; wait $child; exit $?; fi\nexec %s \"$@\"\n", strconv.Quote(source), strconv.Quote(ready), strconv.Quote(ready), strconv.Quote(realGit), strconv.Quote(realGit))
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(exe, "-test.run=TestRewriteBranchesAndTagsWithBackupInterruptionDuringRefTransaction$", "-test.count=1")
+	cmd.Env = append(os.Environ(),
+		"AI_REPO_SANITIZE_BT_TX_HELPER=1",
+		"AI_REPO_SANITIZE_BT_SOURCE="+source,
+		"AI_REPO_SANITIZE_BT_BACKUP="+backup,
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		t.Fatalf("helper did not reach ready state: %v\n%s", err, out.String())
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = cmd.Wait()
+
+	stateBytes, err := os.ReadFile(backup + ".rewrite-state.json")
+	if err != nil {
+		t.Fatalf("read state after interruption: %v\n%s", err, out.String())
+	}
+	var state struct {
+		Phase   string                  `json:"phase"`
+		Entries []LocalApplyDryRunEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(stateBytes, &state); err != nil {
+		t.Fatalf("parse state: %v\n%s", err, out.String())
+	}
+	if state.Phase != "local-apply-started" {
+		t.Fatalf("state phase=%q want local-apply-started\n%s", state.Phase, out.String())
+	}
+	backupRefs, err := refFingerprint(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, backupRefs) {
+		t.Fatalf("backup refs changed after interrupted tx")
+	}
+	sourceRefs, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameAsBefore := sameRefFingerprint(before, sourceRefs)
+	sameAsPlanned := len(state.Entries) == len(sourceRefs)
+	if sameAsPlanned {
+		for _, e := range state.Entries {
+			if got := sourceRefs[e.Ref]; got.oid != e.NewTip {
+				sameAsPlanned = false
+				break
+			}
+		}
+	}
+	if !sameAsBefore && !sameAsPlanned {
+		t.Fatalf("source refs neither original nor fully planned after interrupted tx:\nbefore=%v\nplanned=%v\nafter=%v", before, state.Entries, sourceRefs)
+	}
+	rep, err := inspectLocalRewriteRecovery(source, backup)
+	if err != nil {
+		t.Fatalf("inspect recovery: %v", err)
+	}
+	if rep.Phase != "local-apply-started" {
+		t.Fatalf("recovery phase=%q want local-apply-started", rep.Phase)
+	}
+	if sameAsBefore && rep.LocalRefs != "original" {
+		t.Fatalf("recovery=%+v want original for unchanged source", rep)
+	}
+	if sameAsPlanned && rep.LocalRefs != "rewritten" {
+		t.Fatalf("recovery=%+v want rewritten for fully applied source", rep)
 	}
 }

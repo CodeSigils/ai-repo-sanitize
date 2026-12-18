@@ -185,10 +185,16 @@ backup refs unchanged; started marker preserved; recovery reports
 `local-apply-started`/`original`), and bounded process-kill interruption after
 `local-apply-started` marker write but before object transfer/ref mutation
 (helper subprocess killed after pre-mutation hook; source/backup refs unchanged;
-started marker preserved; recovery reports `local-apply-started`/`original`).
-This does not prove crash/power-loss/fsync durability, mid-transfer/mid-tx
-interruption, real-remote behavior, a write freeze/lock against concurrent
-writers, or all drift shapes.
+started marker preserved; recovery reports `local-apply-started`/`original`),
+and bounded process-group-kill interruptions during source object transfer
+(`hash-object`) and during `git update-ref --stdin` transaction (started marker
+preserved; backup refs unchanged; interrupted transfer left source refs
+unchanged/recovery original; interrupted tx left source refs original or fully
+planned with no mixed partial ref state and recovery reported original/rewritten
+accordingly; `go/rewrite_engine_backup_test.go`).
+This does not prove crash/power-loss/fsync durability, deterministic
+mid-window timing, object-store corruption, real-remote behavior, a write
+freeze/lock against concurrent writers, or all drift shapes.
 
 Composition boundary (not wired): `rewriteBranchesAndLightweightTagsWithBackup`
 currently provides local mirror backup, source-scope/clean-worktree/HEAD
@@ -272,11 +278,12 @@ into `Rewrite()`/CLI because a runbook exists.
      never silent success.
 
 Still missing before any wiring/cutover consideration: crash/power-loss/fsync
-and mid-transfer/mid-tx interruption durability proof (bounded pre-mutation
-process-kill evidence exists; not power-loss), real-remote/network proof, no
-write freeze/lock against concurrent writers and no proof for other
-concurrent-writer/drift windows beyond the covered CAS-mismatch and
-post-verify new-ref cases, and all migration completion gates.
+durability and broader/deterministic interruption coverage (bounded pre-mutation,
+object-transfer, and mid-tx process-kill evidence exists; kill timing is not
+deterministic and there is no fsync/power-cut/object-store-corruption proof),
+real-remote/network proof, no write freeze/lock against concurrent writers and
+no proof for other concurrent-writer/drift windows beyond the covered
+CAS-mismatch and post-verify new-ref cases, and all migration completion gates.
 
 ## Migration completion gates
 
