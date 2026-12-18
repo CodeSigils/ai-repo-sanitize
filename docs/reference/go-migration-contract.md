@@ -199,11 +199,15 @@ and bounded process-group-kill interruptions during source object transfer
 preserved; backup refs unchanged; interrupted transfer left source refs
 unchanged/recovery original; interrupted tx left source refs original or fully
 planned with no mixed partial ref state and recovery reported original/rewritten
-accordingly; `go/rewrite_engine_backup_test.go`), and an experimental
+accordingly; `go/rewrite_engine_backup_test.go`), an experimental
 repo-scoped backup lock artifact (`rewriteBranchesAndLightweightTagsWithBackup*`:
 atomic lock creation, existing-lock refusal, lock metadata in markers, lock
 released only on completed/pre-started abort, lock retained on uncertain apply;
-`inspectLocalRewriteRecovery` reports lock presence/path).
+`inspectLocalRewriteRecovery` reports lock presence/path), and bounded
+process-kill during backup creation after lock acquisition but before
+backup-ready marker write (clone intercepted; lock remained fail-closed with no
+rewrite-state marker; source refs unchanged; rerun refused by existing
+lock/partial state; `go/rewrite_engine_backup_test.go`).
 This does not prove crash/power-loss/fsync durability, deterministic
 mid-window timing, object-store corruption, real-remote behavior, complete
 write freeze/lock coverage against all concurrent writers, or all drift shapes.
@@ -212,7 +216,7 @@ Concurrency / write-freeze boundary (partially implemented for experimental back
 
 - The core engine apply path (`applyBranchAndLightweightTagRewriteToSource*`) still does **not** take a repository write lock. The experimental backup-wrapped path (`rewriteBranchesAndLightweightTagsWithBackup*`) now acquires an atomic repo-scoped lock artifact (`<backup>.rewrite.lock`, backup/state namespace, `O_CREATE|O_EXCL`) before snapshot/backup work, records lock path/metadata in recovery markers, and refuses when the lock already exists/unreadable/cannot be written. The lock is released only on proven terminal outcomes (completed success, or pre-started/pre-mutation abort); it is **not** released on uncertain tx/post-verify/object-transfer outcomes. `inspectLocalRewriteRecovery` reports lock presence/path (no auto-delete).
 - This is not a complete freeze/lock proof. Current safety still relies on precondition snapshots, CAS ref updates (`old` value required for planned ref changes), full in-scope post-verify, and uncertainty reporting that requires inspection before retry. Covered evidence is bounded: planned-ref CAS mismatch (including a moved branch, deleted branch, or moved lightweight tag before the CAS transaction) fails closed with uncertainty and no partial planned-transaction apply; a new ref created outside the CAS transaction is detected post-verify and reported as uncertainty with diverged recovery evidence. Other concurrent-writer/drift windows (type-change, races during planning/snapshot/backup before lock-covered hook points, object-store races, pack/gc interactions, external worktree/ref mutation not covered by preconditions) are not proven safe.
-- Remaining lock gaps (migration blocker until evidenced): stale-lock operator policy/cleanup procedure is not implemented (no silent break), crash windows around lock/marker creation are not proven, and there is no proof that the lock prevents all external writers outside this process. Absence of complete design+implementation+evidence is not an accepted limitation for cutover.
+- Remaining lock gaps (migration blocker until evidenced): stale-lock operator policy/cleanup procedure is not implemented (no silent break); crash windows around lock/marker creation are only partially evidenced (bounded process-kill after lock acquisition but before backup-ready marker leaves lock/no marker and fail-closed rerun refusal; broader lock/marker/fsync/power-loss windows remain unproven), and there is no proof that the lock prevents all external writers outside this process. Absence of complete design+implementation+evidence is not an accepted limitation for cutover.
 
 Write-freeze / admissibility-gate design (partially implemented for experimental backup path; remaining gaps):
 
@@ -304,11 +308,15 @@ into `Rewrite()`/CLI because a runbook exists.
 
 Still missing before any wiring/cutover consideration: crash/power-loss/fsync
 durability and broader/deterministic interruption coverage (bounded pre-mutation,
-object-transfer, and mid-tx process-kill evidence exists; kill timing is not
-deterministic and there is no fsync/power-cut/object-store-corruption proof),
-real-remote/network proof, no write freeze/lock against concurrent writers and
-no proof for other concurrent-writer/drift windows beyond the covered
-CAS-mismatch and post-verify new-ref cases, and all migration completion gates.
+object-transfer, and mid-tx process-kill evidence exists, plus bounded
+process-kill after lock acquisition but before backup-ready marker; kill timing
+is not deterministic and there is no fsync/power-cut/object-store-corruption
+proof), real-remote/network proof, incomplete write-freeze/lock coverage (backup
+path has an atomic lock guard but no stale-lock cleanup policy, lock/marker
+crash windows are only partially evidenced, core apply path is lockless, and no
+proof prevents external writers outside this process), no proof for other
+concurrent-writer/drift windows beyond the covered CAS-mismatch and post-verify
+new-ref cases, and all migration completion gates.
 
 ## Migration completion gates
 

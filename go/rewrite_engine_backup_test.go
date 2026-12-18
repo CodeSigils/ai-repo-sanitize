@@ -910,6 +910,118 @@ func TestRewriteBranchesAndTagsWithBackupInterruptionAfterStartedMarker(t *testi
 	}
 }
 
+func TestRewriteBranchesAndTagsWithBackupInterruptionAfterLockBeforeBackupReady(t *testing.T) {
+	// Bounded interruption evidence (not power-loss/fsync durability): kill the
+	// helper process while mirror clone (backup creation) is in progress, after
+	// rewrite lock was acquired but before backup-ready marker is written.
+	// Lock must remain (fail-closed, no silent break); no started marker exists;
+	// source refs unchanged. A subsequent attempt must refuse because lock/backup
+	// path exists.
+	if os.Getenv("AI_REPO_SANITIZE_BT_LOCK_HELPER") == "1" {
+		source := os.Getenv("AI_REPO_SANITIZE_BT_SOURCE")
+		backup := os.Getenv("AI_REPO_SANITIZE_BT_BACKUP")
+		ready := os.Getenv("AI_REPO_SANITIZE_BT_READY")
+		realGit := os.Getenv("AI_REPO_SANITIZE_BT_REAL_GIT")
+		bin := filepath.Join(os.Getenv("AI_REPO_SANITIZE_BT_BIN"), "git")
+		// Delegate to real git except clone --mirror to backup: signal ready, sleep.
+		script := fmt.Sprintf("#!/bin/sh\nset -eu\nclone=0\nfor a in \"$@\"; do [ \"$a\" != clone ] || clone=1; done\nif [ \"$clone\" = 1 ]; then\n  : > %s\n  sleep 30\nfi\nexec %s \"$@\"\n", ready, realGit)
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		_, err := rewriteBranchesAndLightweightTagsWithBackup(source, backup)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := t.TempDir()
+	runGit(t, source, "init")
+	runGit(t, source, "config", "user.name", "Test")
+	runGit(t, source, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(source, "f.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, source, "add", "f.txt")
+	runGit(t, source, "commit", "-m", "subject")
+	runGit(t, source, "tag", "v1")
+	before, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	backup := filepath.Join(t.TempDir(), "mirror.git")
+	ready := filepath.Join(t.TempDir(), "ready")
+	binDir := t.TempDir()
+	cmd := exec.Command(exe, "-test.run=TestRewriteBranchesAndTagsWithBackupInterruptionAfterLockBeforeBackupReady$", "-test.count=1")
+	cmd.Env = append(os.Environ(),
+		"AI_REPO_SANITIZE_BT_LOCK_HELPER=1",
+		"AI_REPO_SANITIZE_BT_SOURCE="+source,
+		"AI_REPO_SANITIZE_BT_BACKUP="+backup,
+		"AI_REPO_SANITIZE_BT_READY="+ready,
+		"AI_REPO_SANITIZE_BT_REAL_GIT="+realGit,
+		"AI_REPO_SANITIZE_BT_BIN="+binDir,
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+	)
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("helper did not reach ready state: %v\n%s", err, out.String())
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+
+	// Lock must remain (fail-closed; no silent break / no auto-cleanup).
+	lockPath := rewriteLockPath(backup)
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("expected lock to remain after kill: %v\n%s", err, out.String())
+	}
+	// No started/backup-ready marker should exist.
+	if _, err := os.Stat(backup + ".rewrite-state.json"); !os.IsNotExist(err) {
+		t.Fatalf("expected no rewrite-state marker before backup-ready, got err=%v", err)
+	}
+	// Source refs unchanged.
+	sourceRefs, err := refFingerprint(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameRefFingerprint(before, sourceRefs) {
+		t.Fatalf("source refs changed: before=%v after=%v", before, sourceRefs)
+	}
+	// Subsequent attempt must refuse fail-closed (lock and/or partial backup path exists).
+	_, err = rewriteBranchesAndLightweightTagsWithBackup(source, backup)
+	if err == nil {
+		t.Fatalf("expected refusal when lock/partial backup state exists")
+	}
+}
+
 func TestRewriteBranchesAndTagsWithBackupInterruptionDuringObjectTransfer(t *testing.T) {
 	// Bounded interruption evidence (not power-loss/fsync durability): kill the
 	// helper process group while the source-repo object transfer (hash-object)
