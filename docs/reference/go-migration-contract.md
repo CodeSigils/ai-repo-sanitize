@@ -7,6 +7,15 @@ parallel Go code is experimental and must not be used on real histories. The
 matrix identifies existing test evidence and required migration work; it does
 not assert complete coverage or approve cutover.
 
+**Strategic decision (2026-12-18, maintainer-agreed):** keep `git-filter-repo`
+as the supported rewrite engine. Do **not** attempt a full Go reimplementation of
+`git-filter-repo`. The Go rewrite engine remains a narrow, non-wired,
+evidence-gated experiment inside this repository only (no separate repo, no CLI
+cutover) and is worth further investment only if a Python-free runtime becomes a
+concrete product requirement. Even then, cutover requires the migration
+completion gates below; otherwise retain filter-repo and treat Go slices as
+experimental safety/evidence work.
+
 ## Interface and matching
 
 | ID | Existing behavior to preserve or explicitly decide | Existing evidence | Go status |
