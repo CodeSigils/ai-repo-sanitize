@@ -1449,6 +1449,9 @@ func TestInspectLocalRewriteRecoveryReportsLockMetadataProblems(t *testing.T) {
 			t.Fatalf("missing %q in %q", want, report.LockMetadataError)
 		}
 	}
+	if !strings.Contains(report.LockGuidance, "do not auto-delete") || !strings.Contains(report.LockGuidance, "no active rewrite owns it") {
+		t.Fatalf("expected manual lock guidance, got %+v", report)
+	}
 	if err := os.WriteFile(lockPath, []byte("{not json\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1458,5 +1461,8 @@ func TestInspectLocalRewriteRecoveryReportsLockMetadataProblems(t *testing.T) {
 	}
 	if !report.LockPresent || report.LockReadable || !strings.Contains(report.LockMetadataError, "parse rewrite lock") {
 		t.Fatalf("expected parse error report, got %+v", report)
+	}
+	if !strings.Contains(report.LockGuidance, "do not auto-delete") {
+		t.Fatalf("expected manual lock guidance, got %+v", report)
 	}
 }

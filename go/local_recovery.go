@@ -23,6 +23,7 @@ type localRecoveryReport struct {
 	LockPath          string
 	LockReadable      bool
 	LockMetadataError string
+	LockGuidance      string
 }
 
 type localPublishRecoveryReport struct {
@@ -169,6 +170,7 @@ func inspectLocalRewriteRecovery(sourceDir, backupDir string) (localRecoveryRepo
 	var lockInfo rewriteLockInfo
 	if _, err := os.Lstat(lockPath); err == nil {
 		report.LockPresent = true
+		report.LockGuidance = "lock present: do not auto-delete; inspect refs, markers, and process evidence; remove manually only after confirming no active rewrite owns it"
 		b, readErr := os.ReadFile(lockPath)
 		if readErr != nil {
 			report.LockMetadataError = fmt.Sprintf("read rewrite lock: %v", readErr)
