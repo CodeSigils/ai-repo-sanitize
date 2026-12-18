@@ -3,148 +3,143 @@ package sanitize
 import (
 	"bytes"
 	"fmt"
+	"sort"
 	"strings"
 )
 
-// RewriteEngineResult is experimental, non-wired evidence from a local
-// branch+lightweight-tag rewrite apply. It is not a canonical Rewrite() result.
+// RewriteEngineResult describes an experimental local branch+lightweight-tag
+// rewrite apply outcome. It is not a publish receipt.
 type RewriteEngineResult struct {
 	Branches []StagingRewriteResult
 	Tags     []StagingTagRewriteResult
 }
 
-// applyBranchAndLightweightTagRewriteToSource is an experimental, non-wired
-// local rewrite path for the narrow scope already proven in staging:
-// local branches + lightweight commit tags only. It fails closed on unsupported
-// ref scope, dirty worktree, missing/changed snapshots, verification errors,
-// and ref-transaction uncertainty.
+// applyBranchAndLightweightTagRewriteToSource is an experimental non-wired local
+// rewrite path for refs/heads/* and lightweight commit tags only.
 //
-// Safety contract:
-//   - no push, no publish, no CLI wiring, no cutover
-//   - snapshot-bound: source refs/HEAD scope must remain unchanged until CAS tx
-//   - verifies staging branch rewrite results before mutation
-//   - verifies lightweight tag remap targets before mutation
-//   - transfers needed rewritten commit objects before ref mutation
-//   - applies all known local branch and lightweight-tag refs in one CAS
-//     transaction, including unchanged refs (expected-old-value guard)
-//   - cannot freeze creation of new refs outside the known ref set; callers must
-//     inspect repository state on uncertainty
+// Safety contract (disposable-repo evidence only):
+//   - refuses dirty worktrees, unsupported ref scope, detached/unborn HEAD, and
+//     missing/changed HEAD snapshot binding
+//   - verifies staging branch/tag rewrite results against the captured source
+//   - verifies the full union of branch-reachable and tag-reachable rewritten
+//     commit graphs (including tag-only ancestry) before ref mutation
+//   - transfers needed rewritten commit objects before ref updates
+//   - applies one compare-and-swap ref transaction over all known branch and
+//     lightweight-tag refs (including unchanged refs)
+//   - rechecks clean worktree and HEAD before the ref transaction; this narrows
+//     but does not eliminate concurrent mutation races
+//   - cannot freeze creation of new refs; post-verify reports uncertainty
+//
+// It does not publish, does not wire Rewrite()/CLI, and is not a cutover path.
 func applyBranchAndLightweightTagRewriteToSource(sourceDir, stagingDir string) (RewriteEngineResult, error) {
-	var res RewriteEngineResult
 	if err := requireIsolatedStagingEnvironment(); err != nil {
-		return res, err
+		return RewriteEngineResult{}, err
 	}
 	if err := requireRepo(sourceDir); err != nil {
-		return res, err
+		return RewriteEngineResult{}, err
 	}
 	if err := requireCompleteHistory(sourceDir); err != nil {
-		return res, err
+		return RewriteEngineResult{}, err
 	}
 	if err := requireCleanWorktree(sourceDir); err != nil {
-		return res, err
+		return RewriteEngineResult{}, err
 	}
-
-	beforeRefs, err := refFingerprint(sourceDir)
+	head, err := engineHeadRef(sourceDir)
 	if err != nil {
-		return res, err
+		return RewriteEngineResult{}, err
 	}
-	scope := classifyRefScope(beforeRefs)
+	before, err := refFingerprint(sourceDir)
+	if err != nil {
+		return RewriteEngineResult{}, err
+	}
+	scope := classifyRefScope(before)
 	if len(scope.Remotes) > 0 || len(scope.Notes) > 0 || len(scope.Replace) > 0 || len(scope.Symbolic) > 0 || len(scope.Other) > 0 {
-		return res, fmt.Errorf("unsupported ref scope for local branch+tag apply: %s", scope.UnsupportedSummary())
+		return RewriteEngineResult{}, fmt.Errorf("unsupported ref scope for local branch+tag rewrite: %s", engineUnsupportedScopeSummary(scope))
 	}
 	if len(scope.Branches) == 0 {
-		return res, fmt.Errorf("no local branch refs in snapshot")
+		return RewriteEngineResult{}, fmt.Errorf("no local branch refs found")
+	}
+	if err := engineRequireHeadInSnapshot(head, before); err != nil {
+		return RewriteEngineResult{}, err
 	}
 
-	branchResults, tagResults, err := rewriteBranchesAndLightweightCommitTagsInStagingClone(sourceDir, stagingDir)
+	branches, tags, err := rewriteBranchesAndLightweightCommitTagsInStagingClone(sourceDir, stagingDir)
 	if err != nil {
-		return res, err
+		return RewriteEngineResult{}, err
 	}
-	res.Branches = branchResults
-	res.Tags = tagResults
-
-	plan, err := planBranchAndTagApply(sourceDir, stagingDir, beforeRefs, branchResults, tagResults)
+	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+		return RewriteEngineResult{}, fmt.Errorf("HEAD changed during rewrite planning: %w", err)
+	}
+	updates, oldToNew, err := planBranchAndTagApply(sourceDir, stagingDir, before, branches, tags)
 	if err != nil {
-		return res, err
+		return RewriteEngineResult{}, err
 	}
-
+	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+		return RewriteEngineResult{}, fmt.Errorf("HEAD changed during apply verification: %w", err)
+	}
 	if err := requireCleanWorktree(sourceDir); err != nil {
-		return res, fmt.Errorf("worktree changed during apply verification: %w", err)
+		return RewriteEngineResult{}, fmt.Errorf("worktree changed during apply verification: %w", err)
 	}
 
-	// Transfer needed rewritten objects before ref mutation.
+	// Transfer needed rewritten commit objects before ref mutation. This mutates
+	// object storage but not refs; if it fails, refs remain unchanged.
 	needed := []string{}
 	seenSHA := map[string]bool{}
-	for _, br := range branchResults {
-		for _, e := range br.Entries {
-			if e.OldSHA == e.NewSHA || seenSHA[e.NewSHA] {
-				continue
-			}
-			seenSHA[e.NewSHA] = true
-			needed = append(needed, e.NewSHA)
+	for _, e := range oldToNewEntries(oldToNew) {
+		if e.old == e.new || seenSHA[e.new] {
+			continue
 		}
+		seenSHA[e.new] = true
+		needed = append(needed, e.new)
 	}
 	if len(needed) > 0 {
 		objs, err := readCommitObjectsBatch(stagingDir, needed)
 		if err != nil {
-			return res, fmt.Errorf("read staging objects for transfer: %w", err)
+			return RewriteEngineResult{}, fmt.Errorf("read staging objects for transfer: %w", err)
 		}
 		raws := make([][]byte, len(objs))
 		for i, obj := range objs {
 			raws[i] = obj.Raw
 		}
 		if _, err := writeCommitObjectsToStagingBatch(sourceDir, raws); err != nil {
-			return res, fmt.Errorf("transfer rewritten objects to source: %w", err)
+			return RewriteEngineResult{}, fmt.Errorf("transfer objects to source: %w", err)
 		}
 	}
 
-	if len(plan.Updates) == 0 {
-		return res, nil
+	if err := requireCleanWorktree(sourceDir); err != nil {
+		return RewriteEngineResult{}, fmt.Errorf("worktree changed before ref transaction (objects may have been transferred; refs were not updated): %w", err)
 	}
-	if err := atomicUpdateRefs(sourceDir, plan.Updates); err != nil {
-		return res, err
-	}
-
-	// Post-verify: source refs now match new tips/OIDs and ref set is unchanged.
-	after, err := refFingerprint(sourceDir)
-	if err != nil {
-		return res, fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): %w; updates=%s", err, formatRefUpdates(plan.Updates))
-	}
-	if len(after) != len(beforeRefs) {
-		return res, fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): ref count changed (%d -> %d); updates=%s", len(beforeRefs), len(after), formatRefUpdates(plan.Updates))
-	}
-	for name, before := range beforeRefs {
-		got, ok := after[name]
-		if !ok {
-			return res, fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): missing ref %s; updates=%s", name, formatRefUpdates(plan.Updates))
-		}
-		if got.symref != before.symref {
-			return res, fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): symref changed for %s; updates=%s", name, formatRefUpdates(plan.Updates))
-		}
-	}
-	for name := range after {
-		if _, ok := beforeRefs[name]; !ok {
-			return res, fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): unexpected new ref %s; updates=%s", name, formatRefUpdates(plan.Updates))
-		}
-	}
-	for _, u := range plan.Updates {
-		got := after[u.Ref]
-		if got.oid != u.New {
-			return res, fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): tip mismatch for %s: got %s want %s; updates=%s", u.Ref, got.oid, u.New, formatRefUpdates(plan.Updates))
-		}
+	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+		return RewriteEngineResult{}, fmt.Errorf("HEAD changed before ref transaction (objects may have been transferred; refs were not updated): %w", err)
 	}
 
-	return res, nil
+	if err := atomicUpdateRefs(sourceDir, updates); err != nil {
+		return RewriteEngineResult{}, err
+	}
+	if err := engineRequireHeadSnapshot(sourceDir, head); err != nil {
+		return RewriteEngineResult{}, fmt.Errorf("post-apply HEAD verification failed (refs may have changed; verify before retry): %w; updates=%s", err, formatRefUpdates(updates))
+	}
+	if err := verifyPostApplyRefs(sourceDir, before, updates); err != nil {
+		return RewriteEngineResult{}, err
+	}
+	return RewriteEngineResult{Branches: branches, Tags: tags}, nil
 }
 
-type branchTagApplyPlan struct {
-	Updates []refUpdate
+type oldNew struct{ old, new string }
+
+func oldToNewEntries(m map[string]string) []oldNew {
+	out := make([]oldNew, 0, len(m))
+	for old, neu := range m {
+		out = append(out, oldNew{old: old, new: neu})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].old < out[j].old })
+	return out
 }
 
-func planBranchAndTagApply(sourceDir, stagingDir string, beforeRefs map[string]refInfo, branchResults []StagingRewriteResult, tagResults []StagingTagRewriteResult) (branchTagApplyPlan, error) {
-	scope := classifyRefScope(beforeRefs)
+func planBranchAndTagApply(sourceDir, stagingDir string, before map[string]refInfo, branches []StagingRewriteResult, tags []StagingTagRewriteResult) ([]refUpdate, map[string]string, error) {
+	scope := classifyRefScope(before)
 	if len(scope.Remotes) > 0 || len(scope.Notes) > 0 || len(scope.Replace) > 0 || len(scope.Symbolic) > 0 || len(scope.Other) > 0 {
-		return branchTagApplyPlan{}, fmt.Errorf("unsupported ref scope for local branch+tag apply: %s", scope.UnsupportedSummary())
+		return nil, nil, fmt.Errorf("unsupported ref scope for local branch+tag rewrite: %s", engineUnsupportedScopeSummary(scope))
 	}
 	branchRefs := map[string]bool{}
 	for _, ref := range scope.Branches {
@@ -155,213 +150,407 @@ func planBranchAndTagApply(sourceDir, stagingDir string, beforeRefs map[string]r
 		tagRefs[ref] = true
 	}
 	if len(branchRefs) == 0 {
-		return branchTagApplyPlan{}, fmt.Errorf("no local branch refs in snapshot")
+		return nil, nil, fmt.Errorf("no local branch refs in snapshot")
 	}
-	if len(branchResults) != len(branchRefs) {
-		return branchTagApplyPlan{}, fmt.Errorf("branch rewrite results do not match snapshot branch scope: got %d results for %d branches", len(branchResults), len(branchRefs))
+	if len(branches) != len(branchRefs) {
+		return nil, nil, fmt.Errorf("rewrite results do not match snapshot branch scope: got %d results for %d branches", len(branches), len(branchRefs))
 	}
-	if len(tagResults) != len(tagRefs) {
-		return branchTagApplyPlan{}, fmt.Errorf("tag rewrite results do not match snapshot tag scope: got %d results for %d tags", len(tagResults), len(tagRefs))
+	if len(tags) != len(tagRefs) {
+		return nil, nil, fmt.Errorf("rewrite results do not match snapshot tag scope: got %d results for %d tags", len(tags), len(tagRefs))
 	}
 
 	seenBranches := map[string]bool{}
 	branchByRef := map[string]StagingRewriteResult{}
-	for _, br := range branchResults {
-		name := strings.TrimSpace(br.Branch)
+	for _, res := range branches {
+		name := strings.TrimSpace(res.Branch)
 		if name == "" {
-			return branchTagApplyPlan{}, fmt.Errorf("rewrite result has empty branch name")
+			return nil, nil, fmt.Errorf("rewrite result has empty branch name")
 		}
 		ref := "refs/heads/" + name
 		if seenBranches[ref] {
-			return branchTagApplyPlan{}, fmt.Errorf("duplicate rewrite result for %s", ref)
+			return nil, nil, fmt.Errorf("duplicate rewrite result for %s", ref)
 		}
 		seenBranches[ref] = true
-		before, ok := beforeRefs[ref]
+		b, ok := before[ref]
 		if !ok {
-			return branchTagApplyPlan{}, fmt.Errorf("rewrite result does not match snapshot branch scope: %s", ref)
+			return nil, nil, fmt.Errorf("rewrite result does not match snapshot branch scope: %s", ref)
 		}
-		if br.OldTip != before.oid {
-			return branchTagApplyPlan{}, fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, before.oid, br.OldTip)
+		if res.OldTip != b.oid {
+			return nil, nil, fmt.Errorf("snapshot tip mismatch for %s: snapshot=%s result=%s", ref, b.oid, res.OldTip)
 		}
-		branchByRef[ref] = br
+		branchByRef[ref] = res
 	}
 	for ref := range branchRefs {
 		if !seenBranches[ref] {
-			return branchTagApplyPlan{}, fmt.Errorf("missing rewrite result for snapshot branch: %s", ref)
+			return nil, nil, fmt.Errorf("missing rewrite result for snapshot branch: %s", ref)
 		}
 	}
 
 	seenTags := map[string]bool{}
 	tagByRef := map[string]StagingTagRewriteResult{}
-	for _, tr := range tagResults {
-		ref := strings.TrimSpace(tr.Tag)
-		if ref == "" {
-			return branchTagApplyPlan{}, fmt.Errorf("tag rewrite result has empty ref")
+	for _, res := range tags {
+		name := strings.TrimSpace(res.Tag)
+		if name == "" {
+			return nil, nil, fmt.Errorf("rewrite result has empty tag name")
+		}
+		ref := name
+		if !strings.HasPrefix(ref, "refs/tags/") {
+			ref = "refs/tags/" + name
 		}
 		if seenTags[ref] {
-			return branchTagApplyPlan{}, fmt.Errorf("duplicate tag rewrite result for %s", ref)
+			return nil, nil, fmt.Errorf("duplicate rewrite result for %s", ref)
 		}
 		seenTags[ref] = true
-		before, ok := beforeRefs[ref]
-		if !ok || !strings.HasPrefix(ref, "refs/tags/") {
-			return branchTagApplyPlan{}, fmt.Errorf("tag rewrite result does not match snapshot tag scope: %s", ref)
+		b, ok := before[ref]
+		if !ok {
+			return nil, nil, fmt.Errorf("rewrite result does not match snapshot tag scope: %s", ref)
 		}
-		if tr.OldOID != before.oid {
-			return branchTagApplyPlan{}, fmt.Errorf("snapshot tag mismatch for %s: snapshot=%s result=%s", ref, before.oid, tr.OldOID)
+		if res.OldOID != b.oid {
+			return nil, nil, fmt.Errorf("snapshot target mismatch for %s: snapshot=%s result=%s", ref, b.oid, res.OldOID)
 		}
-		tagByRef[ref] = tr
+		tagByRef[ref] = res
 	}
 	for ref := range tagRefs {
 		if !seenTags[ref] {
-			return branchTagApplyPlan{}, fmt.Errorf("missing tag rewrite result for snapshot tag: %s", ref)
+			return nil, nil, fmt.Errorf("missing rewrite result for snapshot tag: %s", ref)
 		}
 	}
 
-	afterRefs, err := refFingerprint(sourceDir)
+	after, err := refFingerprint(sourceDir)
 	if err != nil {
-		return branchTagApplyPlan{}, err
+		return nil, nil, err
 	}
-	if !sameRefFingerprint(beforeRefs, afterRefs) {
-		return branchTagApplyPlan{}, fmt.Errorf("source refs changed before apply (snapshot mismatch)")
-	}
-
-	for _, ref := range scope.Branches {
-		br := branchByRef[ref]
-		if err := verifyStagingRewriteResult(sourceDir, stagingDir, br); err != nil {
-			return branchTagApplyPlan{}, fmt.Errorf("verify before apply (%s): %w", br.Branch, err)
-		}
-	}
-	if err := verifyStagingTagRewriteResults(sourceDir, stagingDir, beforeRefs, branchResults, tagResults); err != nil {
-		return branchTagApplyPlan{}, err
+	if !sameRefFingerprint(before, after) {
+		return nil, nil, fmt.Errorf("source refs changed before apply (snapshot mismatch)")
 	}
 
-	afterRefs, err = refFingerprint(sourceDir)
+	oldToNew, err := verifyBranchAndTagRewriteGraph(sourceDir, stagingDir, before, scope, branches, tags)
 	if err != nil {
-		return branchTagApplyPlan{}, err
+		return nil, nil, err
 	}
-	if !sameRefFingerprint(beforeRefs, afterRefs) {
-		return branchTagApplyPlan{}, fmt.Errorf("source refs changed during apply verification (snapshot mismatch)")
+	after, err = refFingerprint(sourceDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !sameRefFingerprint(before, after) {
+		return nil, nil, fmt.Errorf("source refs changed during apply verification (snapshot mismatch)")
 	}
 
-	updates := make([]refUpdate, 0, len(scope.Branches)+len(scope.Tags))
-	for _, ref := range scope.Branches {
-		br := branchByRef[ref]
-		updates = append(updates, refUpdate{Ref: ref, Old: br.OldTip, New: br.NewTip})
+	updates := make([]refUpdate, 0, len(branchRefs)+len(tagRefs))
+	branchNames := append([]string{}, scope.Branches...)
+	sort.Strings(branchNames)
+	for _, ref := range branchNames {
+		res := branchByRef[ref]
+		updates = append(updates, refUpdate{Ref: ref, Old: res.OldTip, New: res.NewTip})
 	}
-	for _, ref := range scope.Tags {
-		tr := tagByRef[ref]
-		updates = append(updates, refUpdate{Ref: ref, Old: tr.OldOID, New: tr.NewOID})
+	tagNames := append([]string{}, scope.Tags...)
+	sort.Strings(tagNames)
+	for _, ref := range tagNames {
+		res := tagByRef[ref]
+		updates = append(updates, refUpdate{Ref: ref, Old: res.OldOID, New: res.NewOID})
 	}
-	return branchTagApplyPlan{Updates: updates}, nil
+	return updates, oldToNew, nil
 }
 
-func verifyStagingTagRewriteResults(sourceDir, stagingDir string, beforeRefs map[string]refInfo, branchResults []StagingRewriteResult, tagResults []StagingTagRewriteResult) error {
-	// Build old->new map from branch results (single shared map was used).
+func verifyBranchAndTagRewriteGraph(sourceDir, stagingDir string, before map[string]refInfo, scope RefScopeReport, branches []StagingRewriteResult, tags []StagingTagRewriteResult) (map[string]string, error) {
 	oldToNew := map[string]string{}
 	newToOlds := map[string][]string{}
-	for _, br := range branchResults {
-		for _, e := range br.Entries {
+	for _, res := range branches {
+		for _, e := range res.Entries {
 			if strings.TrimSpace(e.OldSHA) == "" || strings.TrimSpace(e.NewSHA) == "" {
-				return fmt.Errorf("rewrite result entry has empty SHA")
+				return nil, fmt.Errorf("rewrite result entry has empty SHA")
 			}
 			if prev, ok := oldToNew[e.OldSHA]; ok && prev != e.NewSHA {
-				return fmt.Errorf("conflicting rewrite map entry for %s", e.OldSHA)
+				return nil, fmt.Errorf("conflicting rewrite map entry for %s", e.OldSHA)
 			}
 			oldToNew[e.OldSHA] = e.NewSHA
 			newToOlds[e.NewSHA] = append(newToOlds[e.NewSHA], e.OldSHA)
+			if !e.Changed && e.OldSHA != e.NewSHA {
+				return nil, fmt.Errorf("unchanged entry maps %s to %s", e.OldSHA, e.NewSHA)
+			}
 		}
 	}
-	for _, tr := range tagResults {
-		ref := tr.Tag
-		before, ok := beforeRefs[ref]
+	// Validate tips/tags against map and snapshot.
+	sourceStarts := []string{}
+	stagingStarts := []string{}
+	for _, ref := range scope.Branches {
+		res := branchByRef(branches, ref)
+		mappedTip, ok := oldToNew[res.OldTip]
 		if !ok {
-			return fmt.Errorf("tag ref missing from snapshot: %s", ref)
+			return nil, fmt.Errorf("old tip %s missing from rewrite map (%s)", res.OldTip, ref)
 		}
-		if before.symref != "" {
-			return fmt.Errorf("unsupported symbolic tag ref: %s", ref)
+		if mappedTip != res.NewTip {
+			return nil, fmt.Errorf("new tip mismatch for %s: result=%s map=%s", ref, res.NewTip, mappedTip)
 		}
-		typOut, err := git(sourceDir, "--no-replace-objects", "cat-file", "-t", before.oid)
-		if err != nil {
-			return fmt.Errorf("resolve source tag target type %s (%s): %w", ref, before.oid, err)
+		sourceStarts = append(sourceStarts, res.OldTip)
+		stagingStarts = append(stagingStarts, res.NewTip)
+		if err := verifyRefTip(sourceDir, ref, res.OldTip); err != nil {
+			return nil, err
 		}
-		if strings.TrimSpace(string(typOut)) != "commit" {
-			return fmt.Errorf("unsupported source tag object type for %s: %s", ref, strings.TrimSpace(string(typOut)))
+		if err := verifyRefTip(stagingDir, ref, res.NewTip); err != nil {
+			return nil, err
 		}
-		sourceTag, err := git(sourceDir, "--no-replace-objects", "rev-parse", "--verify", ref+"^{commit}")
-		if err != nil {
-			return fmt.Errorf("source tag %q: %w", ref, err)
+	}
+	for _, ref := range scope.Tags {
+		res := tagByRefResult(tags, ref)
+		b := before[ref]
+		if b.oid != res.OldOID {
+			return nil, fmt.Errorf("snapshot target mismatch for %s: snapshot=%s result=%s", ref, b.oid, res.OldOID)
 		}
-		if strings.TrimSpace(string(sourceTag)) != tr.OldOID {
-			return fmt.Errorf("source tag %q tip mismatch: got %s want %s", ref, strings.TrimSpace(string(sourceTag)), tr.OldOID)
-		}
-		stagingTag, err := git(stagingDir, "--no-replace-objects", "rev-parse", "--verify", ref+"^{commit}")
-		if err != nil {
-			return fmt.Errorf("staging tag %q: %w", ref, err)
-		}
-		if strings.TrimSpace(string(stagingTag)) != tr.NewOID {
-			return fmt.Errorf("staging tag %q mismatch: got %s want %s", ref, strings.TrimSpace(string(stagingTag)), tr.NewOID)
-		}
-		wantNew, ok := oldToNew[tr.OldOID]
+		mapped, ok := oldToNew[res.OldOID]
 		if !ok {
-			return fmt.Errorf("tag target %s for %s missing from rewrite map", tr.OldOID, ref)
+			return nil, fmt.Errorf("tag target %s missing from rewrite map (%s)", res.OldOID, ref)
 		}
-		if wantNew != tr.NewOID {
-			return fmt.Errorf("tag %s remap mismatch: result=%s map=%s", ref, tr.NewOID, wantNew)
+		if mapped != res.NewOID {
+			return nil, fmt.Errorf("tag %s target mismatch: result=%s map=%s", ref, res.NewOID, mapped)
 		}
-		// Verify rewritten target commit object exists and is attribution-clean.
-		obj, err := readCommitObject(stagingDir, tr.NewOID)
-		if err != nil {
-			return fmt.Errorf("read rewritten tag target %s (%s): %w", ref, tr.NewOID, err)
+		if err := verifyRefTip(sourceDir, ref, res.OldOID); err != nil {
+			return nil, err
 		}
+		if err := verifyRefTip(stagingDir, ref, res.NewOID); err != nil {
+			return nil, err
+		}
+		sourceStarts = append(sourceStarts, res.OldOID)
+		stagingStarts = append(stagingStarts, res.NewOID)
+	}
+
+	// Verify full union of reachable commit graphs (covers tag-only ancestry).
+	sourceReachable, err := listReachableCommits(sourceDir, sourceStarts)
+	if err != nil {
+		return nil, fmt.Errorf("list source reachable commits: %w", err)
+	}
+	stagingReachable, err := listReachableCommits(stagingDir, stagingStarts)
+	if err != nil {
+		return nil, fmt.Errorf("list staging reachable commits: %w", err)
+	}
+	stagingObjs, err := readCommitObjectsBatch(stagingDir, stagingReachable)
+	if err != nil {
+		return nil, fmt.Errorf("read staging commits: %w", err)
+	}
+	sourceNeed := []string{}
+	sourceSeen := map[string]bool{}
+	for _, sha := range stagingReachable {
+		for _, origSHA := range newToOlds[sha] {
+			if !sourceSeen[origSHA] {
+				sourceSeen[origSHA] = true
+				sourceNeed = append(sourceNeed, origSHA)
+			}
+		}
+	}
+	// Also ensure all source-reachable commits are mappable (even if not in staging reachable due to bug).
+	for _, oldSHA := range sourceReachable {
+		if !sourceSeen[oldSHA] {
+			sourceSeen[oldSHA] = true
+			sourceNeed = append(sourceNeed, oldSHA)
+		}
+	}
+	sourceObjs, err := readCommitObjectsBatch(sourceDir, sourceNeed)
+	if err != nil {
+		return nil, fmt.Errorf("read source commits: %w", err)
+	}
+	sourceBySHA := map[string]CommitObject{}
+	for i, sha := range sourceNeed {
+		sourceBySHA[sha] = sourceObjs[i]
+	}
+
+	seenNew := map[string]bool{}
+	for i, sha := range stagingReachable {
+		seenNew[sha] = true
+		obj := stagingObjs[i]
 		if hasAttribution(obj.Message) {
-			return fmt.Errorf("attribution remains in rewritten tag target %s (%s)", ref, tr.NewOID)
+			return nil, fmt.Errorf("attribution remains in rewritten commit %s", sha)
 		}
-		// For changed targets, confirm message/parents match mapped source original.
-		if tr.NewOID != tr.OldOID {
-			origSHAs := newToOlds[tr.NewOID]
-			found := false
-			for _, origSHA := range origSHAs {
-				if origSHA == tr.OldOID {
-					found = true
-					break
-				}
+		origSHAs := newToOlds[sha]
+		if len(origSHAs) == 0 {
+			return nil, fmt.Errorf("staging commit %s missing from rewrite map", sha)
+		}
+		for _, origSHA := range origSHAs {
+			mapped := oldToNew[origSHA]
+			if mapped != sha {
+				return nil, fmt.Errorf("staging commit %s does not match mapped SHA %s for original %s", sha, mapped, origSHA)
 			}
-			if !found {
-				return fmt.Errorf("tag target mapping missing original %s for %s -> %s", tr.OldOID, ref, tr.NewOID)
-			}
-			srcObj, err := readCommitObject(sourceDir, tr.OldOID)
-			if err != nil {
-				return fmt.Errorf("read source tag target %s (%s): %w", ref, tr.OldOID, err)
+			srcObj, ok := sourceBySHA[origSHA]
+			if !ok {
+				return nil, fmt.Errorf("source commit %s missing from batch read", origSHA)
 			}
 			wantMsg := stripAttribution(srcObj.Message)
 			if !bytes.Equal(obj.Message, wantMsg) {
-				return fmt.Errorf("message mismatch for rewritten tag target %s (orig %s)", ref, tr.OldOID)
+				return nil, fmt.Errorf("message mismatch for rewritten commit %s (orig %s)", sha, origSHA)
 			}
 			srcParents, err := commitParents(srcObj.Headers)
 			if err != nil {
-				return fmt.Errorf("source tag target %s parents: %w", tr.OldOID, err)
+				return nil, fmt.Errorf("source commit %s parents: %w", origSHA, err)
 			}
 			gotParents, err := commitParents(obj.Headers)
 			if err != nil {
-				return fmt.Errorf("rewritten tag target %s parents: %w", tr.NewOID, err)
+				return nil, fmt.Errorf("staging commit %s parents: %w", sha, err)
 			}
 			if len(gotParents) != len(srcParents) {
-				return fmt.Errorf("parent count mismatch for rewritten tag target %s (orig %s)", ref, tr.OldOID)
+				return nil, fmt.Errorf("parent count mismatch for rewritten commit %s (orig %s)", sha, origSHA)
 			}
-			for i := range srcParents {
-				wantParent := oldToNew[srcParents[i]]
+			wantHeaders := srcObj.Headers
+			for j := range srcParents {
+				wantParent := oldToNew[srcParents[j]]
 				if wantParent == "" {
-					return fmt.Errorf("source parent %s missing from rewrite map for tag target %s", srcParents[i], tr.OldOID)
+					return nil, fmt.Errorf("source parent %s missing from rewrite map for commit %s", srcParents[j], origSHA)
 				}
-				if gotParents[i] != wantParent {
-					return fmt.Errorf("parent mismatch for rewritten tag target %s (orig %s)", ref, tr.OldOID)
+				if gotParents[j] != wantParent {
+					return nil, fmt.Errorf("parent mismatch for rewritten commit %s (orig %s)", sha, origSHA)
+				}
+				if wantParent != srcParents[j] {
+					wantHeaders = replaceCommitParent(wantHeaders, srcParents[j], wantParent)
 				}
 			}
-		} else {
-			// Unchanged target: ensure original is in map to itself.
-			if oldToNew[tr.OldOID] != tr.OldOID {
-				return fmt.Errorf("unchanged tag target %s mapped unexpectedly to %s", tr.OldOID, oldToNew[tr.OldOID])
+			if !bytes.Equal(obj.Headers, wantHeaders) {
+				return nil, fmt.Errorf("headers mismatch for rewritten commit %s (orig %s)", sha, origSHA)
 			}
+		}
+	}
+
+	for _, oldSHA := range sourceReachable {
+		newSHA, ok := oldToNew[oldSHA]
+		if !ok {
+			return nil, fmt.Errorf("source commit %s missing from rewrite map", oldSHA)
+		}
+		if !seenNew[newSHA] {
+			return nil, fmt.Errorf("mapped commit %s (orig %s) not reachable from rewritten branch/tag targets", newSHA, oldSHA)
+		}
+	}
+	return oldToNew, nil
+}
+
+func listReachableCommits(dir string, starts []string) ([]string, error) {
+	if len(starts) == 0 {
+		return nil, fmt.Errorf("no refs to walk")
+	}
+	args := []string{"--reverse", "--topo-order"}
+	seen := map[string]bool{}
+	for _, s := range starts {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		args = append(args, s)
+	}
+	_, shas, err := revListCommitIDs(dir, args...)
+	if err != nil {
+		return nil, err
+	}
+	return shas, nil
+}
+
+func verifyRefTip(dir, ref, want string) error {
+	got, err := git(dir, "--no-replace-objects", "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return fmt.Errorf("ref %s in %s: %w", ref, dir, err)
+	}
+	if strings.TrimSpace(string(got)) != want {
+		return fmt.Errorf("ref %s tip mismatch in %s: got %s want %s", ref, dir, strings.TrimSpace(string(got)), want)
+	}
+	return nil
+}
+
+func branchByRef(results []StagingRewriteResult, ref string) StagingRewriteResult {
+	name := strings.TrimPrefix(ref, "refs/heads/")
+	for _, res := range results {
+		if res.Branch == name {
+			return res
+		}
+	}
+	return StagingRewriteResult{}
+}
+
+func tagByRefResult(results []StagingTagRewriteResult, ref string) StagingTagRewriteResult {
+	name := strings.TrimPrefix(ref, "refs/tags/")
+	for _, res := range results {
+		if res.Tag == ref || res.Tag == name {
+			return res
+		}
+	}
+	return StagingTagRewriteResult{}
+}
+
+func engineHeadRef(dir string) (string, error) {
+	out, err := git(dir, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("cannot determine attached HEAD: %w", err)
+	}
+	ref := strings.TrimSuffix(string(out), "\n")
+	if !validBranchRef(ref) {
+		return "", fmt.Errorf("HEAD does not reference a supported local branch")
+	}
+	return ref, nil
+}
+
+func engineRequireHeadSnapshot(dir, expected string) error {
+	current, err := engineHeadRef(dir)
+	if err != nil {
+		return err
+	}
+	if current != expected {
+		return fmt.Errorf("HEAD changed: expected %s, got %s", expected, current)
+	}
+	return nil
+}
+
+func engineUnsupportedScopeSummary(r RefScopeReport) string {
+	parts := []string{}
+	if len(r.Remotes) > 0 {
+		parts = append(parts, fmt.Sprintf("remotes=%d", len(r.Remotes)))
+	}
+	if len(r.Notes) > 0 {
+		parts = append(parts, fmt.Sprintf("notes=%d", len(r.Notes)))
+	}
+	if len(r.Replace) > 0 {
+		parts = append(parts, fmt.Sprintf("replace=%d", len(r.Replace)))
+	}
+	if len(r.Symbolic) > 0 {
+		parts = append(parts, fmt.Sprintf("symbolic=%d", len(r.Symbolic)))
+	}
+	if len(r.Other) > 0 {
+		parts = append(parts, fmt.Sprintf("other=%d", len(r.Other)))
+	}
+	return strings.Join(parts, ",")
+}
+
+func engineRequireHeadInSnapshot(head string, refs map[string]refInfo) error {
+	ref, ok := refs[head]
+	if !ok || ref.symref != "" || !validLeaseOID(ref.oid) {
+		return fmt.Errorf("HEAD branch is absent or unsupported in ref snapshot: %s", head)
+	}
+	return nil
+}
+
+func verifyPostApplyRefs(sourceDir string, before map[string]refInfo, updates []refUpdate) error {
+	post, err := refFingerprint(sourceDir)
+	if err != nil {
+		return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): %w; updates=%s", err, formatRefUpdates(updates))
+	}
+	want := map[string]refInfo{}
+	for k, v := range before {
+		want[k] = v
+	}
+	for _, u := range updates {
+		r := want[u.Ref]
+		r.oid = u.New
+		want[u.Ref] = r
+	}
+	if len(post) != len(want) {
+		return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): ref set changed (possible new ref creation outside transaction); updates=%s", formatRefUpdates(updates))
+	}
+	for name, expected := range want {
+		got, ok := post[name]
+		if !ok {
+			return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): missing ref %s; updates=%s", name, formatRefUpdates(updates))
+		}
+		if got != expected {
+			return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): ref mismatch %s got=%v want=%v; updates=%s", name, got, expected, formatRefUpdates(updates))
+		}
+	}
+	for name := range post {
+		if _, ok := want[name]; !ok {
+			return fmt.Errorf("post-apply verification failed after ref transaction (refs may have changed; verify before retry): unexpected new ref %s (transaction cannot freeze new ref creation); updates=%s", name, formatRefUpdates(updates))
 		}
 	}
 	return nil
