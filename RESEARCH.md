@@ -539,6 +539,14 @@ contract changes.
     the scratch push. SIGTERM during scratch creation may leave an orphan ref,
     and real GitHub/default-branch races remain unverified.
 
+
+### Verification method lesson (Go-migration experiment, 2026-12-18/19)
+
+- **Observation:** The Go migration attempt did not justify a Go rewrite, but it surfaced real safety/contract gaps (recovery-marker handling, CAS/uncertainty boundaries, ref-drift windows, interruption handling) and produced a clear keep-Python decision.
+- **Why it worked:** small evidence-based slices; disposable-repo fixtures; differential checks against a known-good oracle (Python/filter-repo or Git behavior) for equivalent cases; and failure injection at mutation boundaries (before/after marker writes, object transfer, ref transaction, concurrent drift).
+- **Cost/limit:** using a parallel reimplementation as the forcing function was intense and took days; it created maintenance noise.
+- **Reusable rule:** for high-risk rewrite/publish paths, prefer the same verification pattern directly against the canonical implementation (one boundary per slice, disposable fixture, oracle/differential check, failure injection, recorded contract/gap) instead of building a parallel port.
+
 ## 3. Documentation-maintenance literature (2026)
 
 | Source | Finding adopted | Decision |
