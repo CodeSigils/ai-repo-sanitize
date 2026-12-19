@@ -1,5 +1,13 @@
 # Python-free rewrite engine: design for review
 
+> **Historical research:** The active migration target is the Go application
+> calling Python-based `git-filter-repo`, as specified in the
+> [migration contract](go-migration-contract.md#active-migration-plan-go-with-filter-repo).
+> The Python-free endpoint and proposed writer in this document are not the
+> active plan. The experimental writer was removed from the working tree; its
+> evidence remains in history. Statements below describe the earlier proposal,
+> not current implementation or cutover requirements for the retained engine.
+
 Status: **proposed, not approved for implementation or production**.
 Checked: 2026-12-14. This design does not replace the supported Python CLI or
 the experimental Go wrapper. Its purpose is to make the architecture and

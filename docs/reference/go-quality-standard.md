@@ -3,8 +3,9 @@
 This reference guides changes to the experimental Go implementation and its
 maintainer tools. Python remains the supported implementation and comparison
 oracle during migration. The [migration contract](go-migration-contract.md)
-owns behavior and evidence gaps; the [Python-free rewrite design](python-free-rewrite-design.md)
-owns its design and cutover decisions. This document does not approve the
+owns the active direction, behavior and evidence gaps; the historical
+[Python-free rewrite design](python-free-rewrite-design.md) records its own
+candidate design and evidence. This document does not approve the
 design, a production cutover, or a release.
 
 ## Safety and correctness

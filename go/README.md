@@ -7,6 +7,11 @@ binary supports `check`, `preview`, `scope` (read-only ref/candidate report),
 `preflight` (experimental local-branch rewrite preflight), and `rewrite`; rewriting still invokes
 `git-filter-repo`, whose message callback requires Python.
 
+The preferred migration target retains that dependency for rewrites. The
+[active migration plan](../docs/reference/go-migration-contract.md#active-migration-plan-go-with-filter-repo)
+sets out parity, safety, dependency, distribution and cutover gates. Python
+sanitize remains authoritative until those gates are met and cutover is approved.
+
 The experimental preflight uses a disposable clone and refuses shallow histories,
 staged, unstaged or untracked changes, and certain Git environment overrides.
 See its isolation evidence and remaining limits in the
