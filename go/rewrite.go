@@ -41,6 +41,21 @@ var fetchContributors = contributors
 
 var rewriteNudge = nudge
 
+var findFilterRepo = func() (string, error) {
+	if p, err := exec.LookPath("git-filter-repo"); err == nil {
+		return p, nil
+	}
+	for _, py := range []string{"python3", "python"} {
+		if p, err := exec.LookPath(py); err == nil {
+			candidate := filepath.Join(filepath.Dir(p), "git-filter-repo")
+			if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+				return candidate, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("git-filter-repo not found; install it first, e.g. `uv tool install git-filter-repo` or `pip install git-filter-repo`")
+}
+
 func statePath(backup string) (string, error) {
 	abs, err := absolute(backup)
 	if err != nil {
@@ -309,7 +324,11 @@ func Rewrite(p Plan) (Report, error) {
 	}
 	args := []string{"--force", "--replace-refs", "update-no-add", "--message-callback=" + callback, "--refs"}
 	args = append(args, refs...)
-	cmd := exec.Command("git-filter-repo", args...)
+	filterRepo, err := findFilterRepo()
+	if err != nil {
+		return r, err
+	}
+	cmd := exec.Command(filterRepo, args...)
 	cmd.Dir = work
 	cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
 	output, err := cmd.CombinedOutput()

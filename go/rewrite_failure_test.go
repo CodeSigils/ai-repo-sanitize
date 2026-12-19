@@ -306,6 +306,18 @@ func TestRewriteBackupFailuresLeaveHistoryUntouched(t *testing.T) {
 	}
 }
 
+func TestFindFilterRepoMissingReturnsInstallHint(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir) // no git-filter-repo, no python
+	_, err := findFilterRepo()
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "git-filter-repo not found") || !strings.Contains(err.Error(), "uv tool install git-filter-repo") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestRewriteFailuresDoNotPublish(t *testing.T) {
 	cases := []struct {
 		name   string
