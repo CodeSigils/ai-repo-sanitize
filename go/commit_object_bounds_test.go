@@ -14,7 +14,7 @@ import (
 func TestReadCommitObjectStopsReadingOversizedOutput(t *testing.T) {
 	bin := t.TempDir()
 	marker := filepath.Join(bin, "completed")
-	script := "#!/bin/sh\nset -e\nhead -c 1048576 /dev/zero\n: > " + strconv.Quote(marker) + "\n"
+	script := "#!/bin/sh\nset -e\n# write well over pipe buffer so producer blocks and cannot finish before reader closes\ndd if=/dev/zero bs=65536 count=256 2>/dev/null\n: > " + strconv.Quote(marker) + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
