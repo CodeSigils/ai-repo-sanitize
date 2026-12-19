@@ -7,15 +7,67 @@ parallel Go code is experimental and must not be used on real histories. The
 matrix identifies existing test evidence and required migration work; it does
 not assert complete coverage or approve cutover.
 
-**Strategic decision (2026-12-18, maintainer-agreed):** keep `git-filter-repo`
-as the supported rewrite engine. Do **not** attempt a full Go reimplementation of
-`git-filter-repo`. The Go rewrite engine was explored as a narrow, non-wired,
+**Migration direction (2026-12-19):** the preferred target is a Go sanitize
+application that invokes the Python-based `git-filter-repo` for history
+rewrites, including the existing Python message callback. Git, Python 3, and
+`git-filter-repo` remain rewrite-time dependencies. A Go binary using them is
+not a Python-free rewrite runtime. Python sanitize remains the supported
+implementation until the gates below are met and cutover is approved.
+
+Keep `git-filter-repo` as the rewrite engine. Do **not** attempt a full Go
+reimplementation of `git-filter-repo`. The Go rewrite engine was explored as a narrow, non-wired,
 evidence-gated experiment inside this repository only (no separate repo, no CLI
 cutover) and is not a cutover path; its code was removed from the working tree
 after this decision, with evidence retained in git history. Further investment
 is warranted only if a Python-free runtime becomes a concrete product
 requirement. Even then, cutover requires the migration completion gates below;
-otherwise retain filter-repo.
+otherwise retain filter-repo. This direction supersedes the earlier Python-free
+endpoint as the active migration target; the historical
+[Python-free design](python-free-rewrite-design.md) remains a research record.
+
+## Active migration plan: Go with filter-repo
+
+Preferred migration target: a Go sanitize application owns CLI, checks, backup,
+verification, and publishing, and calls Python-based `git-filter-repo` only for
+the history-rewrite step. `check`/`preview` may be runnable without Python where
+evidence supports it; `rewrite` still requires Python 3 and `git-filter-repo`.
+The result is operationally simpler, not Python-free.
+
+1. **Establish the baseline.** Keep the Python application and current release
+   path authoritative. Inventory the Go wrapper's CLI, output, error and
+   side-effect differences against the supported implementation using the
+   evidence matrix below. Preserve existing tests and record intentional
+   differences; a passing fixture does not establish full parity.
+2. **Close runtime safety and parity gaps.** Exercise scan, preview, rewrite,
+   backup, ref and worktree handling, recovery, explicit lease-bound publish,
+   and optional nudge with differential and failure-injection fixtures. Use
+   disposable repositories and local remotes or mocks. Preserve the existing
+   callback behavior and test missing or failing Git, Python and filter-repo.
+   A snapshot check is an observation, not a namespace or worktree lock.
+3. **Prove dependencies and installation.** Specify supported Git, Python and
+   filter-repo versions, discovery, failure messages, ownership, updates and
+   installation for each supported platform. Test check/preview without Python
+   where intended, and rewrite with all dependencies. Decide whether filter-repo
+   is installed separately or packaged, including licensing and update policy;
+   do not assume a Go binary eliminates the Python interpreter requirement.
+4. **Validate maintainer tooling and distribution.** Review the seven Go
+   maintainer ports against their Python contracts and decide their migration
+   independently; preserve hooks, CI and scheduled workflows until equivalent
+   evidence exists. Test supported Linux and macOS environments, packaging,
+   reproducible builds, provenance, installation and downstream migration.
+5. **Gate cutover.** Require reviewed runtime and failure evidence, documented
+   intentional differences, dependency and platform support, release and
+   rollback plans, and the repository's delivery authorization. Change the
+   supported implementation and its documentation in a reviewed step; remove
+   superseded repository-owned Python only after its consumers and tests have
+   a verified migration. Keep Python and filter-repo available for rewrite.
+
+**Immediate next step:** review the current Go filter-repo-backed rewrite and
+its dependency discovery and failure behavior against the Python oracle. Build
+an actionable gap list and use disposable fixtures to close the highest-risk
+parity or recovery gap before working on packaging or changing the release path.
+No real repository rewrite, remote push, PR, merge, or release follows from
+this plan.
 
 ## Interface and matching
 
@@ -245,11 +297,10 @@ broader validation before cutover.
 - Cover all seven Python maintenance scripts and their tests, hooks, scheduled
   workflows, downstream usage, and release artifacts. This runtime matrix does
   not cover those maintainer tools.
-- The current Go rewrite still depends on Python-based `git-filter-repo` and
-  embeds a Python callback. A Python-free rewrite engine is a separate design
-  and evidence decision; removing repository-owned Python alone is insufficient.
-  The [candidate design](python-free-rewrite-design.md) and its read-only
-  inventory experiment do not approve or implement a replacement writer.
-- Do not replace supported releases or remove Python until the failure, safety,
+- The Go rewrite depends on Python-based `git-filter-repo` and embeds a Python
+  callback by design. A Python-free rewrite engine is a separate future product
+  and evidence decision; the historical [candidate design](python-free-rewrite-design.md)
+  does not approve or implement a replacement writer.
+- Do not replace supported releases or remove the Python application until the failure, safety,
   platform and distribution gaps above are closed and the documented validation
-  and review gates are updated.
+  and review gates are updated. Retain the Python runtime required by filter-repo.
