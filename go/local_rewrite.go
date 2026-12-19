@@ -245,4 +245,3 @@ func rewriteLocalBranchesWithBackup(sourceDir, backupDir string) ([]LocalApplyDr
 	}
 	return entries, nil
 }
-
