@@ -22,9 +22,9 @@ contract changes.
   input exploration and retained regressions; [Go diagnostics](https://go.dev/doc/diagnostics)
   describes profiling to identify performance costs. Local decision: apply
   these proportionately to the experimental port, alongside disposable Git
-  fixtures and the existing migration contract, in
-  [Go quality standard](docs/reference/go-quality-standard.md). This does not
-  change the canonical gate or approve cutover.
+  fixtures and the existing migration contract, in the retired Go quality
+  standard (removed with the Go port). This does not change the canonical gate
+  or approve cutover.
   [Go cancellation guidance](https://go.dev/doc/database/cancel-operations)
   describes propagating cancellation and releasing context resources; locally,
   mutation boundaries also require explicit ambiguous-outcome handling.
@@ -221,9 +221,9 @@ contract changes.
     parity. Local design inference: stage independently and separate object
     generation, full-graph verification, expected-old-value ref updates and
     publication. A ref transaction cannot by itself guard the creation of a
-    previously unknown ref. The [candidate design](docs/reference/python-free-rewrite-design.md)
-    records the alternatives, unresolved choices and test gates. It is not
-    approved implementation or evidence for removing filter-repo.
+    previously unknown ref. A retired candidate design (removed with the Go
+    port) recorded the alternatives, unresolved choices and test gates. It was
+    not approved implementation or evidence for removing filter-repo.
 
   - **Read-only inventory experiment (2026-12-14)** — The pinned
     [Git command documentation](https://github.com/git/git/blob/effcdde351a5f37d13f21ce6d2af9c61f156cfe6/Documentation/git.adoc)
