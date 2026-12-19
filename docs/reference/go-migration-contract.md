@@ -7,31 +7,27 @@ parallel Go code is experimental and must not be used on real histories. The
 matrix identifies existing test evidence and required migration work; it does
 not assert complete coverage or approve cutover.
 
-**Migration direction (2026-12-19):** the preferred target is a Go sanitize
-application that invokes the Python-based `git-filter-repo` for history
-rewrites, including the existing Python message callback. Git, Python 3, and
-`git-filter-repo` remain rewrite-time dependencies. A Go binary using them is
-not a Python-free rewrite runtime. Python sanitize remains the supported
-implementation until the gates below are met and cutover is approved.
+**Direction (2026-12-19, maintainer decision):** do not pursue Go migration.
+Keep Python + `git-filter-repo` as the single supported implementation. The
+Go-wrapper-over-filter-repo idea was considered, but it does not remove the
+Python/git-filter-repo rewrite dependency and adds parity/CI/release
+maintenance cost without concrete product value. The Go port code is
+experimental/unused product-wise and should be removed in a separate scoped
+cleanup PR (remove `go/`, remove Go CI steps, update Go-port docs/claims),
+after PR #36 is merged and local master is synced.
 
-Keep `git-filter-repo` as the rewrite engine. Do **not** attempt a full Go
-reimplementation of `git-filter-repo`. The Go rewrite engine was explored as a narrow, non-wired,
-evidence-gated experiment inside this repository only (no separate repo, no CLI
-cutover) and is not a cutover path; its code was removed from the working tree
-after this decision, with evidence retained in git history. Further investment
-is warranted only if a Python-free runtime becomes a concrete product
-requirement. Even then, cutover requires the migration completion gates below;
-otherwise retain filter-repo. This direction supersedes the earlier Python-free
-endpoint as the active migration target; the historical
-[Python-free design](python-free-rewrite-design.md) remains a research record.
+**Historical record (2026-12-18/19):** `git-filter-repo` remains the rewrite
+engine. A full Go reimplementation of `git-filter-repo` was rejected. A narrow
+non-wired Go rewrite engine experiment was explored and then removed from the
+working tree; evidence remains in git history. A Go-wrapper-over-filter-repo
+direction was briefly oriented and then deprioritized for the reasons above.
+The [Python-free design](python-free-rewrite-design.md) remains a historical
+research record.
 
-## Active migration plan: Go with filter-repo
+## Superseded migration plan (not active)
 
-Preferred migration target: a Go sanitize application owns CLI, checks, backup,
-verification, and publishing, and calls Python-based `git-filter-repo` only for
-the history-rewrite step. `check`/`preview` may be runnable without Python where
-evidence supports it; `rewrite` still requires Python 3 and `git-filter-repo`.
-The result is operationally simpler, not Python-free.
+The plan below is retained as historical context only; it is **not** the active
+direction.
 
 1. **Establish the baseline.** Keep the Python application and current release
    path authoritative. Inventory the Go wrapper's CLI, output, error and
@@ -62,12 +58,10 @@ The result is operationally simpler, not Python-free.
    superseded repository-owned Python only after its consumers and tests have
    a verified migration. Keep Python and filter-repo available for rewrite.
 
-**Immediate next step:** review the current Go filter-repo-backed rewrite and
-its dependency discovery and failure behavior against the Python oracle. Build
-an actionable gap list and use disposable fixtures to close the highest-risk
-parity or recovery gap before working on packaging or changing the release path.
-No real repository rewrite, remote push, PR, merge, or release follows from
-this plan.
+**Next step (active):** after PR #36 merges and local master is synced, prepare
+a separate scoped cleanup PR to remove the unused Go port (`go/`), remove Go CI
+steps, and update Go-port docs/claims so Python + `git-filter-repo` is the only
+supported implementation. Do not mix this cleanup into PR #36.
 
 ## Interface and matching
 
