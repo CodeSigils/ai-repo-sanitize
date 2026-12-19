@@ -28,9 +28,13 @@ class CheckResult:
         return not self.offending
 
 
-def residual_commits(work: Path) -> list[tuple[str, bytes]]:
+def residual_commits(work: Path, *, required_commit: str | None = None) -> list[tuple[str, bytes]]:
     """Return ``(sha, raw_message)`` pairs that still contain attribution."""
-    return [(sha, message) for sha, message in commit_messages(work) if has_attribution(message)]
+    return [
+        (sha, message)
+        for sha, message in commit_messages(work, required_commit=required_commit)
+        if has_attribution(message)
+    ]
 
 
 def check_attribution(work: Path) -> CheckResult:

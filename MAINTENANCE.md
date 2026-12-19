@@ -230,6 +230,10 @@ breaks anything.
 - **python-compat** — the same tests run with the stdlib runner across Python
   3.10 through 3.14, matching `requires-python`. The end-to-end rewrite test
   skips here (no uv/venv, so no git-filter-repo); everything else runs.
+- **go-experimental** — a pinned Go toolchain checks formatting (`gofmt`),
+  runs race-enabled tests, and runs vet for the parallel implementation. The
+  supported package and release remain Python; this job does not establish full
+  migration parity.
 - **pr hygiene** — a five-minute scheduled/manual, read-only job that checks
   open PR review debt without re-running the full validation matrix or adding
   write-capable bot automation.
@@ -275,15 +279,27 @@ The tool's own `rewrite` command is the safe wrapper around `git filter-repo`.
 Maintainers who run it on a real repository should remember:
 
 1. A **mirror backup** is created before anything is rewritten — it is the
-   escape hatch. Never skip it.
+   escape hatch. Never skip it. The tool does not currently provide an
+   automated restore command; recovery from the mirror backup is a manual
+   operator action. For backup-using runs the tool also writes a durable phase
+   marker `<backup>.rewrite-state.json` (atomic JSON) recording rewrite/publish
+   progress for operator inspection after interruption; there is no automated
+   restore/recovery command.
 2. The rewrite is **message-only**; the gate compares the tree SHA before and
    after, and aborts when they differ.
 3. A residual scan re-checks every rewritten message for the pattern; a
    non-empty result aborts before any push.
-4. Publishing is **explicit** (`--push`) and uses `--force-with-lease` against
-   a freshly fetched tracking ref.
+4. Publishing is **explicit** (`--push`) and uses an explicit
+   `--force-with-lease` expectation from the mirror backup. The local tip must
+   match the backup before rewrite, and origin fetch/push URLs must match its
+   source. This can reject equivalent URL spellings.
 5. GitHub's contributors surfaces cache independently; the optional
    `--nudge-cache` default-branch toggle is a last resort and never automatic.
+
+The rewrite supplies an explicit ref list to filter-repo, enabling its partial
+mode. Old messages can remain in reflogs and unreachable objects; automatic
+garbage collection is skipped. The residual scan covers reachable refs, not
+all retained objects. Do not equate a clean scan with erasure from every copy.
 
 ## Troubleshooting
 
@@ -327,7 +343,27 @@ rather than repeating it.
 
 ## Logging and state
 
-The tool prints progress to stdout and errors to stderr; it keeps no state
-files of its own. All durable state is git history — the mirror backup, the
-rewritten clone, and the branch that was force-pushed. Clean up scratch
-directories (`/tmp/attribution-cleanup*`-style paths) after a successful run.
+The tool prints progress to stdout and errors to stderr. For backup-using
+rewrite runs it also writes `<backup>.rewrite-state.json` next to the backup as
+a durable phase marker for operator inspection (see
+`docs/reference/python-free-rewrite-design.md` for phase meanings and
+operator-action recovery/discard guidance); it keeps no other state files.
+
+Inspect a marker (read-only):
+
+```sh
+python3 -m json.tool -- <backup>.rewrite-state.json
+```
+
+Read `phase` (and `pushed` / `verified_tip` / `expected_remote` when present),
+then follow the recovery/discard table in
+`docs/reference/python-free-rewrite-design.md`. Do not auto-retry after
+`publish-started` or `nudge-started`.
+Even `backup-ready` can mean local refs have changed; treat the work clone as
+untrusted until inspected or replaced.
+If writing a marker fails, inspect the backup, worktree and remote before
+retrying; an earlier marker may not describe the most recent attempted phase.
+
+Durable repository state is git history — the mirror backup, the rewritten
+clone, and the branch that was force-pushed. Clean up scratch directories
+(`/tmp/attribution-cleanup*`-style paths) after a successful run.

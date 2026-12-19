@@ -37,12 +37,14 @@ _REQUEST_ERRORS = (
 )
 
 
-def collect_urls() -> tuple[dict[str, list[str]], list[str]]:
+def collect_urls(root: Path | None = None) -> tuple[dict[str, list[str]], list[str]]:
     """Map unique external URLs to the docs referencing them, plus unreadable docs."""
+    if root is None:
+        root = ROOT
     per_url: dict[str, list[str]] = {}
     unreadable: list[str] = []
-    for path in sorted(ROOT.rglob("*.md")):
-        relative_path = path.relative_to(ROOT)
+    for path in sorted(root.rglob("*.md")):
+        relative_path = path.relative_to(root)
         if any(part.startswith(".") for part in relative_path.parts):
             continue
         try:
@@ -115,8 +117,27 @@ def check(url: str) -> bool:
         return False
 
 
-def main() -> int:
-    per_url, unreadable = collect_urls()
+def _parse_args(argv: list[str]) -> Path:
+    root = ROOT
+    args = iter(argv)
+    for arg in args:
+        if arg == "--root":
+            try:
+                root = Path(next(args)).resolve()
+            except StopIteration:
+                print("verify-urls: --root requires a path", file=sys.stderr)
+                raise SystemExit(2) from None
+        elif arg.startswith("--root="):
+            root = Path(arg.split("=", 1)[1]).resolve()
+        else:
+            print(f"verify-urls: unknown argument: {arg}", file=sys.stderr)
+            raise SystemExit(2)
+    return root
+
+
+def main(argv: list[str] | None = None) -> int:
+    root = _parse_args(sys.argv[1:] if argv is None else argv)
+    per_url, unreadable = collect_urls(root)
     urls = sorted(per_url)
     ok_by_url = dict(
         zip(urls, ThreadPoolExecutor(max_workers=_MAX_WORKERS).map(check, urls), strict=True)

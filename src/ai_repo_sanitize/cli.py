@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, pipeline
+from .git_utils import GitError
 
 __all__ = ["build_parser", "main"]
 
@@ -155,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"contributors snapshot: {logins or '(empty)'}")
             return 1 if report.residual else 0
 
-    except pipeline.PipelineError as exc:
+    except (pipeline.PipelineError, GitError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 2

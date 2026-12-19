@@ -129,11 +129,33 @@ ai-repo-sanitize rewrite --path . --remote-url ... --backup-dir ... --push
 in place, verifies the resulting tree is byte-identical to the original, and
 touches the remote only when you pass `--push` (via `--force-with-lease`).
 `--backup-dir` names a mirror clone the tool creates for you, so its path must
-not already exist, and `--remote-url` accepts either `owner/name` or a full
-URL. Run `check` and `preview` first to see exactly what would change.
+not already exist. It also stores the local ref snapshot under
+`refs/sanitize-backup/` (for example, `refs/heads/topic` is saved as
+`refs/sanitize-backup/heads/topic`) and verifies backup object integrity before
+rewrite. Symbolic refs are saved as their resolved object IDs. Ref changes after
+the snapshot cause a refusal when detected; this does not lock concurrent writers.
+For `--push`, supply a full remote URL or an absolute local
+path. The local branch tip must match the backup, and the origin fetch and push
+URLs must match the backup source. The push uses that backed-up tip as its
+explicit lease; automatic tag following and submodule pushes are disabled.
+Equivalent URL spellings may be rejected. The tool does not
+currently provide an automated restore command; recovery from the mirror backup
+is a manual operator action. Run `check` and `preview` first to see exactly
+what would change.
+
+Rewrite uses filter-repo's partial mode with a captured list of refs. Reflogs
+and old objects can retain original messages, and the tool does not run
+automatic garbage collection. The verification scan covers reachable refs,
+not every retained object or every copy of the repository.
 
 Run `ai-repo-sanitize --help` for every flag (including `--nudge-cache`, the
 opt-in GitHub sidebar-cache refresh, documented in [RESEARCH.md](RESEARCH.md)).
+The cache nudge requires a github.com remote, a matching mirror backup and
+origin, the requested branch to be GitHub's current default, and the `gh` CLI.
+It changes the remote default branch temporarily; concurrent changes to that
+setting remain a risk.
+When using the Python API directly, run the cache nudge on the main thread so
+it can install its temporary SIGTERM handler.
 
 Only the read-only `check` and `preview` commands accept `--format json` for
 agent and automation use; `rewrite` intentionally remains text-only. The
@@ -143,6 +165,13 @@ the offending commits, while `preview` lists the matching commits. JSON changes
 only stdout; the existing exit-code contract is unchanged. It does not create
 report files or alter any repository. Use the human-readable default for
 interactive work.
+
+Before scanning, the tool checks raw reachable commit objects and refuses
+NUL bytes, which Git's formatted log can truncate. Each scan uses the commit
+IDs captured at its start; refs added or changed later are not necessarily
+included. The tool refuses repositories with Git replacement refs and disables
+replacement lookup during scanning. Avoid changing local refs during a scan or
+rewrite.
 
 ## Use in downstream CI
 

@@ -1,6 +1,6 @@
 # CI workflow-to-script map
 
-> Last reviewed: 2026-11-22
+> Last reviewed: 2026-12-13
 
 This reference makes the local script wiring in GitHub Actions discoverable to
 humans and navigation tools. The workflow YAML remains authoritative for

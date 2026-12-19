@@ -6,7 +6,9 @@ Runnable by both ``pytest`` and ``python3 -m unittest discover -s tests``
 
 from __future__ import annotations
 
+import json
 import unittest
+from pathlib import Path
 
 from ai_repo_sanitize.patterns import (
     AGENT_NAMES,
@@ -71,6 +73,23 @@ class StripAttributionTests(unittest.TestCase):
 
 
 class AttributionDetectionTests(unittest.TestCase):
+    def test_shared_migration_fixtures(self) -> None:
+        fixture_path = Path(__file__).parent / "fixtures" / "attribution-cases.json"
+        for case in json.loads(fixture_path.read_text(encoding="utf-8")):
+            with self.subTest(case=case["name"]):
+                message = (
+                    bytes.fromhex(case["input_hex"])
+                    if "input_hex" in case
+                    else case["input"].encode("utf-8")
+                )
+                cleaned = (
+                    bytes.fromhex(case["clean_hex"])
+                    if "clean_hex" in case
+                    else case["clean"].encode("utf-8")
+                )
+                self.assertEqual(has_attribution(message), case["match"])
+                self.assertEqual(strip_attribution(message), cleaned)
+
     def test_detects_attribution(self) -> None:
         self.assertTrue(has_attribution(b"subject\n\nCo-authored-by: Devin <dev@example.com>\n"))
         self.assertFalse(has_attribution(b"subject\n\nCo-authored-by: Pat <pat@example.com>\n"))
