@@ -23,12 +23,6 @@ validate work, and which guardrails apply.
 Before claiming completion of a change to `src/`, `tests/`, `scripts`, hooks,
 or docs, run the [canonical validation gate](CONTRIBUTING.md#canonical-validation-gate).
 `CONTRIBUTING.md` owns the commands and contributor-facing recommendations.
-For Go changes, read the [Go quality standard](docs/reference/go-quality-standard.md)
-and the relevant migration contract or design before implementation. Identify
-the affected behavior and safety invariants, and use the standard to select
-proportionate success and failure tests. Run its applicable experimental checks
-and, at handoff, report the checks run, skips or failures, and remaining safety
-or parity gaps.
 
 ## Guardrails for agents
 
