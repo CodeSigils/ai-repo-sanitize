@@ -1,6 +1,6 @@
 # CI workflow-to-script map
 
-> Last reviewed: 2026-12-13
+> Last reviewed: 2026-12-29
 
 This reference makes the local script wiring in GitHub Actions discoverable to
 humans and navigation tools. The workflow YAML remains authoritative for
@@ -50,9 +50,9 @@ that answers it. No summary below overrides the source it points to.
 
 | Workflow | Job or step | Local script | Purpose |
 | --- | --- | --- | --- |
-| [ci.yml](../../.github/workflows/ci.yml) | `quality` / Commit-message policy | [`scripts/check-commit-messages.py`](../../scripts/check-commit-messages.py) | Reject attribution trailers and missing required rationale labels. |
+| [ci.yml](../../.github/workflows/ci.yml) | `quality` / Commit-message policy | [`scripts/check-commit-messages.py`](../../scripts/check-commit-messages.py) | Check new commits, or scan reachable attribution when a push base is unavailable. |
 | [ci.yml](../../.github/workflows/ci.yml) | `quality` / Docs contract | [`scripts/validate-docs.py`](../../scripts/validate-docs.py) | Enforce documentation and CI-map contracts. |
-| [ci.yml](../../.github/workflows/ci.yml) | `quality` / Doc coverage warning | [`scripts/check-doc-coverage.py`](../../scripts/check-doc-coverage.py) | Warn when code changes lack related documentation changes. |
+| [ci.yml](../../.github/workflows/ci.yml) | `quality` / Doc coverage warning | [`scripts/check-doc-coverage.py`](../../scripts/check-doc-coverage.py) | Warn when an available range changes code without related documentation. |
 | [ci.yml](../../.github/workflows/ci.yml) | `quality` / Doc claims check | [`scripts/check-doc-claims.py`](../../scripts/check-doc-claims.py) | Reject documented backticked repo paths that do not exist. |
 | [release.yml](../../.github/workflows/release.yml) | `verify-release` / Docs contract | [`scripts/validate-docs.py`](../../scripts/validate-docs.py) | Re-run the documentation contract before publishing a tag. |
 | [release.yml](../../.github/workflows/release.yml) | `verify-release` / Doc claims check | [`scripts/check-doc-claims.py`](../../scripts/check-doc-claims.py) | Re-run path-claim validation before publishing a tag. |

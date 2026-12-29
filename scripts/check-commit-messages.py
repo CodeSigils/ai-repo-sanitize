@@ -36,7 +36,7 @@ def _has_labeled_body(message: str, label: str) -> bool:
     """Return whether a non-empty labeled paragraph appears in a message."""
     prefix = f"{label}:"
     return any(
-        line.strip().lower().startswith(prefix) and line.strip()[len(prefix):].strip()
+        line.strip().lower().startswith(prefix) and line.strip()[len(prefix) :].strip()
         for line in message.splitlines()
     )
 
@@ -44,7 +44,9 @@ def _has_labeled_body(message: str, label: str) -> bool:
 def findings(message: str, *, allow_bodyless: bool) -> list[str]:
     """Return policy violations for one complete commit message."""
     problems: list[str] = []
-    if has_attribution(message.encode("utf-8")):
+    if "\0" in message:
+        problems.append("contains NUL bytes")
+    if has_attribution(message.encode("utf-8", "surrogateescape")):
         problems.append("contains an AI-attribution trailer")
     if _requires_body(message) and not allow_bodyless:
         for label in ("what", "why"):
@@ -55,24 +57,32 @@ def findings(message: str, *, allow_bodyless: bool) -> list[str]:
 
 def _run(arguments: list[str]) -> str:
     """Run git and return its text output or raise a concise failure."""
-    completed = subprocess.run(arguments, check=False, capture_output=True, text=True)
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout).strip()
-        raise RuntimeError(detail or f"command failed: {' '.join(arguments)}")
-    return completed.stdout
+    completed = subprocess.run(["git", "--no-replace-objects", *arguments], capture_output=True)
+    if completed.returncode:
+        raise RuntimeError(completed.stderr.decode("utf-8", "replace").strip() or "git failed")
+    return completed.stdout.decode("utf-8", "surrogateescape")
 
 
-def _range_messages(base: str, head: str) -> list[tuple[str, str, str]]:
-    """Read each commit introduced by base..head in chronological order."""
-    revisions = _run(["git", "rev-list", "--reverse", f"{base}..{head}"]).splitlines()
-    return [
-        (
-            revision,
-            _run(["git", "show", "-s", "--format=%an", revision]).strip(),
-            _run(["git", "show", "-s", "--format=%B", revision]),
-        )
-        for revision in revisions
-    ]
+def _commit(revision: str) -> str:
+    return _run(["rev-parse", "--verify", "--end-of-options", revision + "^{commit}"]).strip()
+
+
+def _range_messages(base: str | None, head: str) -> list[tuple[str, str, str]]:
+    """Inspect raw commit bodies, even when Git would recode or truncate them."""
+    if _run(["rev-parse", "--is-shallow-repository"]).strip() != "false":
+        raise RuntimeError("commit policy requires a full checkout")
+    revision_range = _commit(head)
+    if base is not None:
+        revision_range = f"{_commit(base)}..{revision_range}"
+    entries = []
+    for revision in _run(["rev-list", "--reverse", revision_range]).splitlines():
+        raw = _run(["cat-file", "commit", revision])
+        header, separator, message = raw.partition("\n\n")
+        if not separator or "\0" in header:
+            raise RuntimeError(f"invalid commit {revision}")
+        bot = any(line.startswith("author dependabot[bot] <") for line in header.split("\n"))
+        entries.append((revision, "dependabot[bot]" if bot else "", message))
+    return entries
 
 
 def _arguments() -> argparse.Namespace:
@@ -81,6 +91,7 @@ def _arguments() -> argparse.Namespace:
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--message-file", type=Path)
     inputs.add_argument("--base")
+    inputs.add_argument("--reachable-from", help="check attribution in reachable history")
     parser.add_argument("--head", help="range endpoint; required with --base")
     parser.add_argument(
         "--allow-bodyless",
@@ -102,9 +113,11 @@ def main() -> int:
                 (
                     str(arguments.message_file),
                     "",
-                    arguments.message_file.read_text(encoding="utf-8"),
+                    arguments.message_file.read_bytes().decode("utf-8", "surrogateescape"),
                 )
             ]
+        elif arguments.reachable_from is not None:
+            entries = _range_messages(None, arguments.reachable_from)
         else:
             entries = _range_messages(arguments.base, arguments.head)
     except (OSError, RuntimeError) as error:
@@ -116,7 +129,11 @@ def main() -> int:
         for revision, author, message in entries
         for problem in findings(
             message,
-            allow_bodyless=arguments.allow_bodyless or author == "dependabot[bot]",
+            allow_bodyless=(
+                arguments.allow_bodyless
+                or arguments.reachable_from is not None
+                or author == "dependabot[bot]"
+            ),
         )
     ]
     if problems:
