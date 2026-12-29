@@ -1,8 +1,6 @@
-"""Post-rewrite verification: prove the rewrite touched messages and nothing else.
+"""Attribution scans and target-tree verification.
 
-The two invariants the whole tool is built around — the rewritten tip still
-points at the same tree as the original, and no attribution remains in any
-message — live here so every mode reuses the same checks.
+The all-ref history comparison and signature guard live in history.py.
 """
 
 from __future__ import annotations
