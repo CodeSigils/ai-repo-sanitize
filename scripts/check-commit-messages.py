@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Final
 
+from ai_repo_sanitize.git_utils import visit_commits
 from ai_repo_sanitize.patterns import has_attribution
 
 BODY_REQUIRED_TYPES: Final = frozenset(
@@ -67,22 +68,26 @@ def _commit(revision: str) -> str:
     return _run(["rev-parse", "--verify", "--end-of-options", revision + "^{commit}"]).strip()
 
 
-def _range_messages(base: str | None, head: str) -> list[tuple[str, str, str]]:
-    """Inspect raw commit bodies, even when Git would recode or truncate them."""
-    if _run(["rev-parse", "--is-shallow-repository"]).strip() != "false":
-        raise RuntimeError("commit policy requires a full checkout")
+def _range_findings(base: str | None, head: str, allow_bodyless: bool) -> tuple[int, list[str]]:
+    """Only keep findings in memory, even when a missing base requires a full scan."""
     revision_range = _commit(head)
     if base is not None:
         revision_range = f"{_commit(base)}..{revision_range}"
-    entries = []
-    for revision in _run(["rev-list", "--reverse", revision_range]).splitlines():
-        raw = _run(["cat-file", "commit", revision])
-        header, separator, message = raw.partition("\n\n")
-        if not separator or "\0" in header:
-            raise RuntimeError(f"invalid commit {revision}")
-        bot = any(line.startswith("author dependabot[bot] <") for line in header.split("\n"))
-        entries.append((revision, "dependabot[bot]" if bot else "", message))
-    return entries
+    problems: list[str] = []
+
+    def inspect(oid: bytes, raw: bytes) -> None:
+        header, separator, message = raw.partition(b"\n\n")
+        if not separator:
+            raise RuntimeError(f"invalid commit {oid.decode('ascii')}")
+        bot = any(line.startswith(b"author dependabot[bot] <") for line in header.split(b"\n"))
+        for problem in findings(
+            message.decode("utf-8", "surrogateescape"),
+            allow_bodyless=allow_bodyless or base is None or bot,
+        ):
+            problems.append(f"{oid.decode('ascii')}: {problem}")
+
+    count = visit_commits(Path.cwd(), inspect, revision_range=revision_range)
+    return count, problems
 
 
 def _arguments() -> argparse.Namespace:
@@ -109,37 +114,24 @@ def main() -> int:
     arguments = _arguments()
     try:
         if arguments.message_file is not None:
-            entries = [
-                (
-                    str(arguments.message_file),
-                    "",
-                    arguments.message_file.read_bytes().decode("utf-8", "surrogateescape"),
-                )
+            message = arguments.message_file.read_bytes().decode("utf-8", "surrogateescape")
+            count = 1
+            problems = [
+                f"{arguments.message_file}: {problem}"
+                for problem in findings(message, allow_bodyless=arguments.allow_bodyless)
             ]
-        elif arguments.reachable_from is not None:
-            entries = _range_messages(None, arguments.reachable_from)
         else:
-            entries = _range_messages(arguments.base, arguments.head)
+            count, problems = _range_findings(
+                arguments.base, arguments.reachable_from or arguments.head, arguments.allow_bodyless
+            )
     except (OSError, RuntimeError) as error:
         print(f"check-commit-messages: could not read messages: {error}", file=sys.stderr)
         return 2
 
-    problems = [
-        f"{revision}: {problem}"
-        for revision, author, message in entries
-        for problem in findings(
-            message,
-            allow_bodyless=(
-                arguments.allow_bodyless
-                or arguments.reachable_from is not None
-                or author == "dependabot[bot]"
-            ),
-        )
-    ]
     if problems:
         print("\n".join(f"FAIL: {problem}" for problem in problems), file=sys.stderr)
         return 1
-    print(f"check-commit-messages: PASS: checked {len(entries)} commit(s)")
+    print(f"check-commit-messages: PASS: checked {count} commit(s)")
     return 0
 
 

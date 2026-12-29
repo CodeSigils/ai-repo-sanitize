@@ -178,7 +178,42 @@ breaks.
   optional for the sole-maintainer policy; revisit it only if a second
   maintainer becomes available.
 
-## Next (queued 2026-10-09)
+## Audit follow-up (unreleased)
+
+- The shared rewrite preflight covers worktrees, index flags and literal
+  target names. Raw object scanning and per-line review protect message and
+  contributor identity. The publication report separates local ref changes
+  from the branch pushed. See [design decisions](RESEARCH.md#5-design-decisions).
+- The [recovery guide](MAINTENANCE.md#logging-and-state) owns the phase table.
+  The claims checker includes operational documentation and report paths.
+
+## Next audit and release checks
+
+The 2026-12-29 audit used disposable repositories. A separately installed
+wheel preserved pending files, rejected shallow scans and invalid branch
+expressions, and required the exact line approval for a Unicode subject.
+A fresh clone still exposed the untouched sibling branch after a single
+branch push. GitHub API calls were mocked. No live cache toggle was tested.
+
+1. **Before the next release**, repeat the installed-wheel tests on the
+   release candidate. Add a shared fixture matrix across `check --message-file`,
+   history `check`, `preview`, the repository hook and `rewrite`. Include
+   human names, quoted examples, duplicate credits and mixed line endings.
+   Assert exact surviving bytes, approval IDs and unchanged refs on refusal.
+2. **Exercise recovery end to end** in a disposable clone and bare remote.
+   Follow the [phase table](MAINTENANCE.md#logging-and-state) after a simulated
+   interruption, including an accepted push whose response is lost. Verify
+   the mirror can restore local-only refs and compare remote tips before
+   any retry. Keep GitHub settings and contributor requests mocked.
+3. **Measure large histories** before adding more scanning infrastructure.
+   Record elapsed time, peak memory and Git process counts for a long clean
+   history and one with scattered matches. Compare full scans with the CI
+   missing-base fallback. Use the same commit set and verify identical findings.
+4. **Review downstream adoption** after a tagged release passes its checks.
+   Recheck the README examples against the published artifact, then propose
+   pin updates separately for consumers. Keep existing pins until approved.
+
+## Other queued work
 
 - **Behavior-completeness contract** — replace the aspirational claim that every
   code path has a test with a reviewed, machine-checked inventory of public
@@ -220,8 +255,8 @@ semantic/ML drift layers, no external link-checker binaries (stdlib
    update this file and any relevant evidence in `RESEARCH.md` in the same
    change. The CI documentation-coverage warning is advisory and does not
    determine which documents require revision.
-2. Bump `Last reviewed:` on any substantive edit; the v0.2 freshness gate
-   will make that a hard requirement.
+2. Bump `Last reviewed:` on substantive edits. The freshness gate checks
+   the date, while review establishes accuracy.
 3. Run `uv run python scripts/validate-docs.py` before finishing any docs
    change; it is part of the canonical gate in
    [CONTRIBUTING.md](CONTRIBUTING.md).

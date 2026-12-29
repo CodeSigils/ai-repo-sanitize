@@ -15,7 +15,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from . import history
+from . import history, safety
 from .git_utils import GitError, git_bytes
 from .patterns import ATTRIBUTION_RE
 
@@ -117,6 +117,7 @@ def rewrite_messages(
     *,
     expected_refs: dict[str, tuple[str, str]] | None = None,
     allow_signature_loss: bool = False,
+    approve_removal: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str] | None:
     """Rewrite commit messages in the clone at *work* (no push happens here).
 
@@ -124,6 +125,8 @@ def rewrite_messages(
     freshness heuristic. This lower-level API does not create backups.
     Returns None without invoking the backend when nothing matches.
     """
+    safety.require_git_repo(work)
+    safety.require_rewrite_ready(work)
     before = _ref_fingerprint(work)
     if expected_refs is not None and before != expected_refs:
         raise GitError("local refs changed after backup; refusing rewrite")
@@ -134,8 +137,10 @@ def rewrite_messages(
         raise GitError("replacement refs are present; refusing rewrite")
     snapshot = history.capture(work, before, clean=True)
     if not snapshot.matches:
+        if approve_removal:
+            raise GitError("stale removal approval; run preview again")
         return None
-    snapshot.require_consent(allow_signature_loss)
+    snapshot.require_consent(allow_signature_loss, approve_removal)
     result = _apply(work, before)
     snapshot.verify(history.capture(work, _ref_fingerprint(work), clean=False))
     return result
@@ -144,6 +149,7 @@ def rewrite_messages(
 def _apply(work: Path, before: dict[str, tuple[str, str]]) -> subprocess.CompletedProcess[str]:
     refs = list(before)
     executable = _find_filter_repo()
+    safety.require_rewrite_ready(work)
     if _ref_fingerprint(work) != before:
         raise GitError("local refs changed during preflight; refusing rewrite")
     callback = "def clean(message):\n" + textwrap.indent(callback_source(), "    ")

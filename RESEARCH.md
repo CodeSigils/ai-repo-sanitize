@@ -41,20 +41,13 @@ contract changes.
   describe error wrapping and unwrapping (checked 2026-12-16). Other network
   error classifications and supported-platform parity remain unverified.
 
-- **git-filter-repo `--message-callback`**: receives `message` as bytes (possibly multi-line),
-  must `return` new bytes; `import re` inside the callback works; `--dry-run` does NOT preview
-  message-only rewrites (unknown new commit IDs) — preview comes from `git log --grep` instead.
-- **Origin deletion by design**: filter-repo intentionally removes the `origin` remote
-  (newren, issue #282) so the operator re-adds it consciously. A `--mirror` clone is exempt
-  (issue #347) — our mirror is only the backup; the working clone is a normal clone, so origin
-  is re-added before any push.
-- **Fresh-clone requirement**: filter-repo aborts outside a fresh clone unless `--force`
-  (we pass `--force` on the scratch clone we own).
-- **git-filter-branch man page**: explicitly recommends git-filter-repo.
-- **`git log --grep`**: searches subject *and* body; `--format` only selects display. Flags
-  `-i -E` are git's own and behave identically on Linux and macOS; `-E` is required (BRE makes
-  `|` literal) and `-i` is required (misses `Co-authored-by:` capital C otherwise). `\b` is
-  not POSIX-clean in git's engine, so `GIT_GREP_PATTERN` avoids it; the Python regex keeps it.
+- **Filtering and preview (rechecked 2026-12-29).** Earlier versions used
+  formatted `git log --grep` output. An embedded Unicode line separator in
+  a subject produced a spurious commit ID. The current reader pairs raw
+  batch objects with their captured IDs. The commit-only filter callback
+  leaves tag messages alone. The operator supplies a disposable work clone.
+  The backend uses `--force` after local preflight and the publisher verifies
+  the origin URL even when the remote already exists.
 - **GitHub contributors cache**: the API/Insights surface may lag a force-push for hours; there
   is no supported flush command. `PATCH /repos/{owner}/{repo}` accepts `default_branch` — the
   basis for the opt-in `--nudge-cache` last resort, which is never automatic.
@@ -601,22 +594,23 @@ absent); awesome-agent-trust has no hooks at all.
 
 ## 5. Design decisions
 
-1. **One pattern, everywhere.** `patterns.py` defines the attribution regex once; check,
-   preview, rewrite-callback and the commit-msg hook all derive from it. Preview's
-   `GIT_GREP_PATTERN` expresses the Python detector's `with\b` boundary with the
-   POSIX ERE suffix `([^[:alnum:]_]|$)`, which git accepts without using `\b`.
-2. **Human co-authors survive.** A `Co-authored-by` trailer is dropped only when one of the
-   known agent names (`sisyphus, claude, opencode, codex, copilot, cursor, devin`) appears on
-   the line; branded lines (`ultraworked|generated|assisted with`) are always removed. This is
-   a documented trade-off, covered by tests.
-3. **Message preservation.** Return unmatched bytes unchanged. For matched
-   messages, remove matching lines, trim trailing blanks and terminate a
-   nonempty result with LF.
-4. **Shell-free Python, POSIX-only shell.** Python paths invoke git with argv lists, never a
-   shell. The commit-msg hook delegates to the Python detector.
-   `git log --grep` means no external grep binary is needed for preview/check.
-5. **Push is explicit.** The rewrite is local unless `--push` is given; publication uses
-   `--force-with-lease`; the cache nudge requires `--nudge-cache` and is never automatic.
+1. **One detector.** The Python modes, repository policy and generated
+   callback share a line pattern. Check and preview use raw object messages.
+2. **Review before removal.** The original substring match caught ordinary
+   prose and a human surname-bearing credit. Anchor recognized lines and
+   require explicit per-line approval for ambiguous matches. See
+   [matching and review](README.md#matching-and-review).
+3. **Message and identity preservation.** Keep unmatched message bytes and
+   compare author and committer headers. For matched messages, remove
+   reviewed lines and trim trailing blanks. A mismatch prevents publication.
+4. **Batch scanning.** Read objects from one captured revision list via Git's
+   batch reader. The policy checker retains findings rather than entire
+   histories and does not start a new process per commit.
+5. **Explicit publication.** The audit reproduced a clean local result
+   alongside a remote branch retaining the credit. Refuse a push when only
+   other branches match. Report local changes outside the one push target.
+   GitHub lookups require explicit opt-in after a GitHub push. A cache nudge
+   requires separate opt-in and verification of the published tip.
 6. **filter-repo is a dev tool, not a runtime dep.** The package is stdlib-only; the CLI
    errors with an install hint when `git-filter-repo` is missing
    (`uv tool install git-filter-repo`).
@@ -1000,9 +994,8 @@ land *before* implementation so the change is informed, not improvised.
   attributions. A third [python-project-workflow-skill report](reports/python-project-workflow-skill-sanitizer-check.md)
   records zero findings and the resolved scan-scope defect: `check` now
   follows every available local and fetched ref. These results confirm
-  name-pattern behavior, not GitHub identity verification: a legitimate
-  co-author whose trailer contains a configured agent name would still be
-  flagged.
+  name-pattern behavior, not GitHub identity verification: names alone cannot establish
+  whether a candidate is machine credit.
 - **Signed history (2026-12-29)** — the [doom-config report](reports/doom-config-sanitizer-check.md)
   records two confirmed matches and the separate disposable rewrite trial.
   [Git signature formats](https://git-scm.com/docs/gitformat-signature)

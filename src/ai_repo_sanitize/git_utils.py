@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from .patterns import GIT_GREP_PATTERN
+from .patterns import has_attribution
 
 __all__ = [
     "GitError",
@@ -22,8 +22,6 @@ __all__ = [
     "git",
     "preview_matches",
 ]
-
-_RAW_FORMAT = "%H%x00%B%x00"
 
 
 class GitError(RuntimeError):
@@ -67,28 +65,50 @@ def current_tree(work: Path, branch: str) -> str:
     return result.stdout.strip()
 
 
-def _checked_commit_ids(
-    work: Path, *, inspect: Callable[[bytes, bytes], None] | None = None
-) -> bytes:
+def visit_commits(
+    work: Path,
+    inspect: Callable[[bytes, bytes], None],
+    *,
+    revision_range: str | None = None,
+    required_commit: str | None = None,
+) -> int:
+    """Read each object once from the same immutable revision list."""
+    depth = git(work, "rev-parse", "--is-shallow-repository")
+    if depth.stdout.strip() != "false":
+        raise GitError("cannot scan a shallow repository; obtain complete history first")
     replacements = git_bytes(
-        work, "--no-replace-objects", "for-each-ref", "--format=%(refname)", "refs/replace/",
+        work,
+        "--no-replace-objects",
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/replace/",
         check=False,
     )
     if replacements.returncode:
         raise GitError("could not inspect Git replacement refs")
     if replacements.stdout.strip():
         raise GitError("replacement refs are present; refusing scan")
-    ids = git_bytes(work, "--no-replace-objects", "rev-list", "--all", check=False)
+    revisions = ["--all"] if revision_range is None else ["--reverse", revision_range]
+    ids = git_bytes(work, "--no-replace-objects", "rev-list", *revisions, check=False)
     if ids.returncode:
         raise GitError(f"git rev-list failed: {ids.stderr.decode('utf-8', 'replace').strip()}")
     commits = ids.stdout.splitlines()
+    if required_commit is not None and required_commit.encode("ascii") not in commits:
+        raise GitError("verified branch tip is absent from scan snapshot; refusing to continue")
     if not commits:
+        if revision_range is not None:
+            return 0
         raise GitError("no reachable commits to scan")
+    _read_batch(work, ids.stdout, inspect)
+    return len(commits)
+
+
+def _read_batch(work: Path, ids: bytes, inspect: Callable[[bytes, bytes], None]) -> None:
     executable = shutil.which("git")
     if executable is None:
         raise GitError("git executable not found on PATH")
     with tempfile.TemporaryFile() as input_file, tempfile.TemporaryFile() as error_file:
-        input_file.write(ids.stdout)
+        input_file.write(ids)
         input_file.seek(0)
         process = subprocess.Popen(
             [executable, "--no-replace-objects", "-C", str(work), "cat-file", "--batch"],
@@ -98,7 +118,7 @@ def _checked_commit_ids(
         )
         assert process.stdout is not None
         try:
-            for commit in commits:
+            for commit in ids.splitlines():
                 fields = process.stdout.readline().split()
                 if len(fields) != 3 or fields[0] != commit or fields[1] != b"commit":
                     raise GitError("unexpected git cat-file response")
@@ -108,7 +128,7 @@ def _checked_commit_ids(
                     raise GitError("invalid git cat-file commit size") from exc
                 if size < 0:
                     raise GitError("invalid git cat-file commit size")
-                raw = bytearray() if inspect is not None else None
+                raw = bytearray()
                 while size:
                     data = process.stdout.read(min(size, 32768))
                     if not data:
@@ -118,11 +138,9 @@ def _checked_commit_ids(
                         raise GitError(
                             f"commit {commit_id} contains NUL bytes; refusing incomplete scan"
                         )
-                    if raw is not None:
-                        raw.extend(data)
+                    raw.extend(data)
                     size -= len(data)
-                if inspect is not None and raw is not None:
-                    inspect(commit, bytes(raw))
+                inspect(commit, bytes(raw))
                 if process.stdout.read(1) != b"\n":
                     raise GitError("invalid git cat-file separator")
             if process.wait() != 0:
@@ -134,75 +152,35 @@ def _checked_commit_ids(
             if process.poll() is None:
                 process.terminate()
                 process.wait()
-    return ids.stdout
-
-
-def _snapshot_log(work: Path, ids: bytes, *args: str) -> subprocess.CompletedProcess[bytes]:
-    executable = shutil.which("git")
-    if executable is None:
-        raise GitError("git executable not found on PATH")
-    return subprocess.run(
-        [
-            executable, "--no-replace-objects", "-C", str(work), "log",
-            "--no-walk=unsorted", "--encoding=none", "--stdin", *args,
-        ],
-        input=ids,
-        check=False,
-        capture_output=True,
-    )
-
-
-def preview_matches(work: Path) -> list[tuple[str, str]]:
-    """List ``(full_sha, subject)`` for commits whose *full message* matches.
-
-    ``--grep`` searches subject and body; ``--format`` only controls what is
-    printed. ``-i -E`` are git's own flags and behave identically on Linux
-    and macOS, so no external grep binary is involved.
-    """
-    ids = _checked_commit_ids(work)
-    result = _snapshot_log(
-        work, ids,
-        "--format=%H %s",
-        "-i",
-        "-E",
-        f"--grep={GIT_GREP_PATTERN}",
-    )
-    if result.returncode != 0:
-        # git log --grep exits 0 even with no matches; non-zero means error.
-        detail = (result.stderr or result.stdout).decode("utf-8", "replace").strip()
-        raise GitError(f"git log failed: {detail}")
-    matches: list[tuple[str, str]] = []
-    try:
-        lines = result.stdout.decode("utf-8").splitlines()
-    except UnicodeDecodeError as exc:
-        raise GitError("git log output is not valid UTF-8") from exc
-    for line in lines:
-        if line.strip():
-            full_sha, _, subject = line.partition(" ")
-            matches.append((full_sha, subject))
-    return matches
 
 
 def commit_messages(work: Path, *, required_commit: str | None = None) -> list[tuple[str, bytes]]:
-    """Return ``(full_sha, raw_message)`` pairs for every ref-reachable commit.
-
-    Reject malformed commit objects with NUL bytes before parsing the
-    NUL-delimited formatted log.
-    """
-    ids = _checked_commit_ids(work)
-    if required_commit is not None and required_commit.encode("ascii") not in ids.splitlines():
-        raise GitError("verified branch tip is absent from scan snapshot; refusing to continue")
-    result = _snapshot_log(work, ids, f"--format={_RAW_FORMAT}")
-    if result.returncode:
-        raise GitError(f"git log failed: {result.stderr.decode('utf-8', 'replace').strip()}")
-    # Every commit contributes two NUL-delimited fields: SHA, then the raw
-    # message (a trailing NUL is stripped so the field list stays even).
-    fields = result.stdout.rstrip(b"\x00").split(b"\x00")
+    """Read raw messages without Git log formatting, recoding or line splitting."""
     pairs: list[tuple[str, bytes]] = []
-    for i in range(0, len(fields) - 1, 2):
-        try:
-            sha = fields[i].decode("ascii").strip()
-        except UnicodeDecodeError as exc:
-            raise GitError("git log output contains a non-ASCII commit ID") from exc
-        pairs.append((sha, fields[i + 1]))
+
+    def collect(oid: bytes, raw: bytes) -> None:
+        _, separator, message = raw.partition(b"\n\n")
+        if not separator:
+            raise GitError("malformed commit message")
+        pairs.append((oid.decode("ascii"), message))
+
+    visit_commits(work, collect, required_commit=required_commit)
     return pairs
+
+
+def preview_rows(messages: list[tuple[str, bytes]]) -> list[tuple[str, str]]:
+    """Parse only LF as the subject boundary. Never derive an ID from display text."""
+    matches = []
+    for sha, message in messages:
+        if has_attribution(message):
+            try:
+                subject = message.partition(b"\n")[0].rstrip(b"\r").decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise GitError("preview subject is not valid UTF-8") from exc
+            matches.append((sha, subject))
+    return matches
+
+
+def preview_matches(work: Path) -> list[tuple[str, str]]:
+    """Return one subject per matching object, keyed by its verified object ID."""
+    return preview_rows(commit_messages(work))

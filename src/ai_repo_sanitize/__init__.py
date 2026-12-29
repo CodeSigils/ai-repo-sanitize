@@ -1,11 +1,9 @@
-"""ai-repo-sanitize: strip AI attribution trailers from git history safely.
+"""Review and remove recognized AI credit lines in Git commit messages.
 
-Three modes, one pattern library:
-
-- ``check``    CI gate: fail when attribution trailers appear in a ref/range
-- ``preview``  list commits a rewrite would change, before changing anything
-- ``rewrite``  mirror-backup, filter-repo message rewrite, verify, and
-               force-with-lease push (push only when explicitly requested)
+- check scans reachable history or one message file.
+- preview lists matching commits and review-required lines.
+- rewrite filters locally and verifies the result. Publication requires
+  a mirror backup and an explicit push of one selected branch.
 """
 
 __version__ = "0.2.0"
