@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> Last reviewed: 2026-12-16
+> Last reviewed: 2026-12-29
 
 This file is the first stop for any agent (or maintainer) working in this
 repository. For git/VCS operations, read this file first, then follow
@@ -12,9 +12,11 @@ validate work, and which guardrails apply.
 ## What ships
 
 - **Package**: `src/ai_repo_sanitize/` (console script: `ai-repo-sanitize`).
-- **Runtime behavior**: `check`, `preview`, `rewrite` modes. Rewriting git
-  history and pushing are *never* done implicitly - `rewrite` requires
-  explicit `--push`. Narrative docs: `README.md`.
+- **Runtime behavior**: `check` and `preview` read history. `rewrite` changes
+  the local clone in place. Publishing one branch requires `--push`. See the
+  [review rules](README.md#matching-and-review) and [recovery guide](MAINTENANCE.md#logging-and-state).
+  Do not infer consent to remove an ambiguous identity, discard signatures
+  or switch the remote default branch from approval of another operation.
 - **Repo-only infrastructure** (not shipped): `.github/`, `.githooks/`,
   `scripts/`, and the maintainer documentation set.
 
@@ -38,7 +40,7 @@ review gates.
   reports `validate-docs: PASS - docs and gates agree`.
 - **Repo-path claims:** [`scripts/check-doc-claims.py`](scripts/check-doc-claims.py)
   fails when a documented backticked repo path (`src/`, `scripts/`, `tests/`,
-  `.githooks/`, `.github/`, `pyproject.toml`, `uv.lock`) does not exist. Run it
+  `.githooks/`, `.github/`, `docs/`, `reports/`, `pyproject.toml`, `uv.lock`) does not exist. Run it
   with the gate; completion signal: it exits 0 with no missing-path findings.
 - **External URLs:** [`scripts/verify-urls.py`](scripts/verify-urls.py) is the
   weekly/manual URL audit used by CI; for doc URL changes, prefer verifying the

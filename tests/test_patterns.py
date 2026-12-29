@@ -13,8 +13,8 @@ from pathlib import Path
 from ai_repo_sanitize.patterns import (
     AGENT_NAMES,
     ATTRIBUTION_RE,
-    GIT_GREP_PATTERN,
     has_attribution,
+    review_lines,
     strip_attribution,
 )
 
@@ -60,7 +60,7 @@ class StripAttributionTests(unittest.TestCase):
 
     def test_empty_result_is_empty_bytes(self) -> None:
         message = b"Co-authored-by: Claude <noreply@anthropic.com>\n"
-        self.assertEqual(strip_attribution(message), b"")
+        self.assertEqual(strip_attribution(message, reviewed=True), b"")
 
     def test_unmatched_bytes_survive(self) -> None:
         for message in (b"", b"\n", b"no LF", b"\xff\r\n\r\n", b"end\n \t\n"):
@@ -103,16 +103,28 @@ class AttributionDetectionTests(unittest.TestCase):
     def test_agents_are_all_escaped_in_pattern(self) -> None:
         # Names are re.escape()d so regex metacharacters cannot leak through.
         for name in AGENT_NAMES:
-            self.assertIn(name, GIT_GREP_PATTERN)
             self.assertIn(name, ATTRIBUTION_RE.pattern.decode("ascii"))
 
-    def test_git_grep_pattern_avoids_word_boundaries(self) -> None:
-        # git's regex engine is not POSIX-clean about \b; keep the preview
-        # pattern and the hook pattern free of it (POSIX-grep compatibility).
-        self.assertNotIn("\\b", GIT_GREP_PATTERN)
-        # (?...) captures are invalid in POSIX ERE (git log --grep rejects them)
-        self.assertNotIn("(?:", GIT_GREP_PATTERN)
-        self.assertIn("([^[:alnum:]_]|$)", GIT_GREP_PATTERN)
+    def test_ambiguous_names_require_review(self) -> None:
+        message = b"subject\n\nCo-authored-by: Devin <dev@example.com>\n"
+        self.assertEqual(review_lines(message), {3: "unverified co-author identity"})
+        self.assertEqual(strip_attribution(message), message)
+        self.assertEqual(strip_attribution(message, reviewed=True), b"subject\n")
+
+    def test_named_product_and_unrelated_prose(self) -> None:
+        self.assertTrue(has_attribution(b"Generated with GitHub Copilot"))
+        self.assertFalse(has_attribution(b"Fix reports generated with Python"))
+        self.assertFalse(has_attribution(b"Co-authored-by: Devin Smith <devin.smith@example.org>"))
+
+    def test_subject_and_body_are_protected(self) -> None:
+        for msg in (
+            b"Generated with Codex",
+            b"text\nGenerated with Claude\nmore prose",
+            b"subject\n\nThe output reads\nGenerated with Claude\n",
+            b"subject\nGenerated with Codex",
+        ):
+            self.assertTrue(review_lines(msg))
+            self.assertEqual(strip_attribution(msg), msg)
 
     def test_branded_line_without_trailing_content_matches(self) -> None:
         self.assertTrue(has_attribution(b"Ultraworked with Sisyphus\n"))

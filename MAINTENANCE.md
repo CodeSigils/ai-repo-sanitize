@@ -162,7 +162,7 @@ workflow.
    git clone https://github.com/OWNER/REPOSITORY.git "$audit_dir/repository"
    ```
 
-   Use a full clone. Both read-only modes reject partial clones and promisor
+   Use a full clone. Both history scans reject shallow and partial clones and promisor
    remotes before scanning.
 
 2. Capture the source state and the checked-ref versus all-ref counts before
@@ -276,7 +276,12 @@ for new behavior before 1.0 and a patch for bugfix-only hardening.
 The tool's own `rewrite` command is the safe wrapper around `git filter-repo`.
 Maintainers who run it on a real repository should remember:
 
-1. With no matches, the tool skips the entire mutation path. Otherwise
+1. Inspect `preview` first. Review each ambiguous line in its original commit
+   and obtain the owner's decision. Approve only confirmed machine credit,
+   using the exact `--approve-removal FULL_SHA:LINE` from the preview. Never
+   treat name collisions as proof of authorship. Start from a clean full
+   clone with a single worktree and an ordinary index. Use an exact branch
+   name. With no matches, the tool skips the entire mutation path. Otherwise
    it checks for signatures across all planned refs before creating a
    backup. Record the owner's explicit decision before using
    `--allow-signature-loss`. If signatures must survive, stop. The tool
@@ -284,7 +289,7 @@ Maintainers who run it on a real repository should remember:
 2. Keep a **mirror backup**. The CLI requires it for publication and accepts
    it for a local trial. Backup runs write `<backup>.rewrite-state.json` for
    manual recovery. After filtering, the tool verifies trees, ordered
-   ancestry and expected message bytes by digest for all reachable commits.
+   ancestry, author and committer headers and expected message digests.
    On failure, inspect the backup and discard the trial as a publication
    candidate. There is no automatic restoration.
 3. A residual scan re-checks every rewritten message for the pattern; a
@@ -292,9 +297,15 @@ Maintainers who run it on a real repository should remember:
 4. Publishing is **explicit** (`--push`) and uses an explicit
    `--force-with-lease` expectation from the mirror backup. The local tip must
    match the backup before rewrite, and origin fetch/push URLs must match its
-   source. This can reject equivalent URL spellings.
-5. GitHub's contributors surfaces cache independently; the optional
-   `--nudge-cache` default-branch toggle is a last resort and never automatic.
+   source. This can reject equivalent URL spellings. Only the selected branch
+   is published. If matches exist only elsewhere, publication is refused.
+   Review the other changed refs and scan a fresh full clone. Do not infer
+   remote cleanup from the local residual check.
+5. Contributor lookup requires `--check-contributors` and a successful GitHub
+   push. The separate `--nudge-cache` operation requires a successful push
+   and a matching live remote tip. It creates a scratch branch, switches
+   the default temporarily and attempts restoration and cleanup. Read
+   [logging and state](#logging-and-state) before considering it.
 
 The rewrite supplies an explicit ref list to filter-repo, enabling its partial
 mode. Old messages can remain in reflogs and unreachable objects; automatic
@@ -310,7 +321,7 @@ all retained objects. Do not equate a clean scan with erasure from every copy.
 | `ty check` fails | Annotation drift in `src/` | Fix the annotations; ty is strict by design |
 | A run fails with "workflow file issue", zero jobs, and no logs | Workflow-file-level validation failure (e.g. YAML anchors/aliases) — jobs never instantiate | `gh run view <id>` and `gh api /repos/{owner}/{repo}/actions/workflows`; fix the YAML; see RESEARCH.md §2 |
 | Hook not running | `core.hooksPath` not set in the clone | `git config core.hooksPath .githooks` |
-| commit-msg rejects a legit message | Message matches the AI-trailer pattern | If truly a human co-author, adjust the message so the name token differs (see the pattern trade-off in SECURITY.md); never blanket `--no-verify` |
+| commit-msg rejects a legit message | Message matches the AI-trailer pattern | Preserve human identity. Review the detection rule and add a regression test for false positives. Do not bypass the hook. |
 | `git filter-repo` not found at runtime | Tool installed outside the active env | Install it: `uv tool install git-filter-repo` (or `pip install git-filter-repo`) |
 | Push fails with SSH | SSH key not configured or rotated | Fall back to HTTPS + token once: `gh auth setup-git`, `git remote set-url origin https://github.com/CodeSigils/ai-repo-sanitize`, push, then restore the SSH URL |
 
@@ -343,27 +354,29 @@ rather than repeating it.
 
 ## Logging and state
 
-The tool prints progress to stdout and errors to stderr. For backup-using
-rewrite runs it also writes `<backup>.rewrite-state.json` next to the backup as
-a durable phase marker for operator inspection (see
-`docs/reference/python-free-rewrite-design.md` for phase meanings and
-operator-action recovery/discard guidance); it keeps no other state files.
-
-Inspect a marker (read-only):
+A backup run records the last successfully written phase in
+`<backup>.rewrite-state.json` beside the mirror. Set `backup` to the
+actual mirror path before inspecting its marker locally.
 
 ```sh
-python3 -m json.tool -- <backup>.rewrite-state.json
+python3 -m json.tool -- "${backup:?Set backup to the mirror path}.rewrite-state.json"
 ```
 
-Read `phase` (and `pushed` / `verified_tip` / `expected_remote` when present),
-then follow the recovery/discard table in
-`docs/reference/python-free-rewrite-design.md`. Do not auto-retry after
-`publish-started` or `nudge-started`.
-Even `backup-ready` can mean local refs have changed; treat the work clone as
-untrusted until inspected or replaced.
-If writing a marker fails, inspect the backup, worktree and remote before
-retrying; an earlier marker may not describe the most recent attempted phase.
+Preserve the mirror and marker privately. Compare the selected remote branch
+against `expected_remote` (the backed-up tip) and `verified_tip` (the proposed
+tip). Check `branch` and the destination before interpreting those values.
+A phase records progress, never a lock or a guarantee about current refs.
 
-Durable repository state is git history — the mirror backup, the rewritten
-clone, and the branch that was force-pushed. Clean up scratch directories
-(`/tmp/attribution-cleanup*`-style paths) after a successful run.
+| Last recorded phase | Operator action |
+| --- | --- |
+| `backup-ready` | Filtering may already have changed local refs. Verify the mirror and use a new disposable clone for another trial. |
+| `rewritten-unverified` | Do not publish this clone. Inspect the failure and compare with the mirror. |
+| `verified` | Review the verified tip and intended branch. Confirm the remote state before making a new publication decision. |
+| `publish-started` | The push outcome is unknown. Read the remote tip. If it equals the verified tip, check a fresh clone. If it equals the old tip, investigate the failure. For any third value, stop and coordinate. Never retry blindly. |
+| `pushed` | Confirm the remote tip and rescan a fresh clone. A subsequent optional operation may still be pending. |
+| `nudge-started` | Inspect the live default and `refresh/sidebar-flush`. Coordinate restoration with the owner. Never delete a current default or a branch with an unexpected tip. Confirm the original default before any cleanup. |
+| `completed` | Read `pushed` and `target_changed`. Review `outside_target` and check the remote independently if published. Keep the mirror until the owner accepts the result. |
+
+A missing, unreadable or stale marker leaves the operation uncertain.
+Inspect the mirror, worktree and remote before retrying. Do not infer a
+rollback from an error. The tool has no automated restore command.

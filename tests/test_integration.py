@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -89,6 +90,12 @@ class EndToEndRewriteTest(unittest.TestCase):
 
     def _raw(self, *args: str) -> bytes:
         return subprocess.check_output(["git", *args], cwd=self.work)
+
+    def _amend_preserving_time(self, *args: str) -> None:
+        # Keep the mutation under test independent of a wall-clock second rolling over.
+        timestamp = self._raw("show", "-s", "--format=%cI", "HEAD").decode().strip()
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": timestamp}):
+            _git(self.work, "commit", "--amend", *args)
 
     def test_signature_loss_requires_explicit_approval_even_for_clean_side_branch(self) -> None:
         self._signing_key()
@@ -172,7 +179,7 @@ class EndToEndRewriteTest(unittest.TestCase):
 
         def tamper(work: Path, refs: dict[str, tuple[str, str]]) -> None:
             original(work, refs)
-            _git(work, "commit", "--amend", "-m", "unexpected change")
+            self._amend_preserving_time("-m", "unexpected change")
             _git(work, "update-ref", "refs/remotes/origin/master", "HEAD")
 
         with (
@@ -181,6 +188,204 @@ class EndToEndRewriteTest(unittest.TestCase):
         ):
             pipeline.run_rewrite(RewritePlan(
                 self.work, "master", str(self.bare), self.root / "backup.git", push=True
+            ))
+        self.assertEqual(subprocess.check_output(["git", "rev-parse", "master"], cwd=self.bare),
+                         remote)
+
+    def test_guard_rejects_dirty_or_hidden_index_before_both_rewrite_apis(self) -> None:
+        file = self.work / "guide.txt"
+        before = self._raw("show-ref")
+        file.write_bytes(b"pending work")
+        for flag in ("ordinary", "assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                if flag != "ordinary":
+                    _git(self.work, "update-index", "--" + flag, "guide.txt")
+                index = self._raw("ls-files", "-v", "--stage")
+                with self.assertRaises(pipeline.PipelineError):
+                    rewrite.rewrite_messages(self.work)
+                with self.assertRaises(pipeline.PipelineError):
+                    pipeline.run_rewrite(RewritePlan(self.work, "master"))
+                self.assertEqual(self._raw("show-ref"), before)
+                self.assertEqual(self._raw("ls-files", "-v", "--stage"), index)
+                self.assertEqual(file.read_bytes(), b"pending work")
+                if flag != "ordinary":
+                    _git(self.work, "update-index", "--no-" + flag, "guide.txt")
+
+    def test_main_checkout_with_linked_worktree_cannot_move_other_head(self) -> None:
+        linked = self.root / "linked"
+        _git(self.work, "worktree", "add", "-b", "other", str(linked))
+        before = self._raw("show-ref")
+        for work in (self.work, linked):
+            with self.assertRaisesRegex(pipeline.PipelineError, "worktree"):
+                pipeline.run_rewrite(RewritePlan(work, "master"))
+            with self.assertRaisesRegex(pipeline.PipelineError, "worktree"):
+                rewrite.rewrite_messages(work)
+        self.assertEqual(self._raw("show-ref"), before)
+
+    def test_target_must_be_an_exact_branch_before_backup(self) -> None:
+        before = self._raw("show-ref")
+        backup = self.root / "untouched.git"
+        for name in ("master~1", "master^", "master@{0}", "missing"):
+            with self.assertRaisesRegex(pipeline.PipelineError, "target branch"):
+                pipeline.run_rewrite(RewritePlan(self.work, name, str(self.bare), backup))
+            self.assertFalse(backup.exists())
+            self.assertEqual(self._raw("show-ref"), before)
+        _git(self.work, "branch", "topic/valid")
+        self.assertTrue(pipeline.run_rewrite(RewritePlan(self.work, "topic/valid")).target_changed)
+
+    def test_shallow_history_is_never_certified_clean(self) -> None:
+        shallow = self.root / "shallow"
+        _git(self.root, "clone", "--depth=1", self.bare.as_uri(), str(shallow))
+        for mode in ("preview", "check"):
+            self.assertEqual(cli.main([mode, "--path", str(shallow), "--format", "json"]), 1)
+        with self.assertRaisesRegex(pipeline.PipelineError, "shallow"):
+            rewrite.rewrite_messages(shallow)
+
+    def test_preview_uses_object_ids_and_requires_exact_credit_decisions(self) -> None:
+        import contextlib
+        import io
+        import json
+
+        subject = "Fix reports generated with Python\u2028separate"
+        _git(self.work, "commit", "--allow-empty", "-m", subject, "-m",
+             "Co-authored-by: Devin Smith <devin.smith@example.invalid>\n"
+             "Co-authored-by: Claude <person@example.invalid>")
+        before = self._raw("show-ref")
+        sha = self._raw("rev-parse", "HEAD").decode().strip()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(cli.main(["preview", "--path", str(self.work), "--format", "json"]), 0)
+        data = json.loads(output.getvalue())
+        self.assertEqual(len(data["matching_commits"]), 2)
+        self.assertIn({"sha": sha, "subject": subject}, data["matching_commits"])
+        self.assertEqual(data["review_required"], [
+            {"id": sha + ":4", "reason": "unverified co-author identity"}
+        ])
+        self.assertIn((sha, subject), pipeline.preview_commits(self.work))
+        with self.assertRaisesRegex(git_utils.GitError, "review required"):
+            rewrite.rewrite_messages(self.work)
+        for approvals in ((), (sha + ":3",)):
+            with self.assertRaises(git_utils.GitError):
+                pipeline.run_rewrite(RewritePlan(self.work, "master", approve_removal=approvals))
+            self.assertEqual(self._raw("show-ref"), before)
+        args = ["rewrite", "--path", str(self.work), "--approve-removal", sha + ":4"]
+        self.assertEqual(cli.main(args), 0)
+        raw = self._raw("cat-file", "commit", "HEAD").partition(b"\n\n")[2]
+        self.assertEqual(raw, subject.encode() + b"\n\nCo-authored-by: Devin Smith "
+                         b"<devin.smith@example.invalid>\n")
+
+    def test_unchanged_target_does_not_claim_publication(self) -> None:
+        _git(self.work, "checkout", "--orphan", "clean")
+        _git(self.work, "commit", "-m", "unrelated clean branch")
+        _git(self.work, "push", "origin", "clean")
+        before = self._raw("show-ref")
+        backup = self.root / "not-created"
+        with self.assertRaisesRegex(pipeline.PipelineError, "outside the publication target"):
+            pipeline.run_rewrite(RewritePlan(self.work, "clean", str(self.bare), backup, push=True))
+        self.assertFalse(backup.exists())
+        self.assertEqual(self._raw("show-ref"), before)
+
+    def test_publication_reports_affected_refs_outside_the_target(self) -> None:
+        _git(self.work, "branch", "side")
+        _git(self.work, "tag", "keep")
+        _git(self.work, "push", "origin", "side", "keep")
+        old = self._raw("rev-parse", "side")
+        result = pipeline.run_rewrite(RewritePlan(
+            self.work, "master", str(self.bare), self.root / "backup", push=True
+        ))
+        self.assertTrue(result.pushed)
+        self.assertTrue(result.target_changed)
+        for ref in ("refs/heads/side", "refs/tags/keep"):
+            self.assertIn(ref, result.outside_target)
+            self.assertEqual(subprocess.check_output(["git", "rev-parse", ref], cwd=self.bare), old)
+        fresh = self.root / "full"
+        _git(self.root, "clone", str(self.bare), str(fresh))
+        self.assertFalse(pipeline.run_check(fresh).clean)
+
+    def test_contributor_lookup_requires_opt_in_and_verified_github_publication(self) -> None:
+        private = "https://git.example.invalid/team/private.git"
+        with mock.patch.object(pipeline, "contributors_via_api") as api:
+            with self.assertRaisesRegex(pipeline.PipelineError, "check-contributors"):
+                pipeline.run_rewrite(RewritePlan(
+                    self.work, "master", private, push=True, check_contributors=True
+                ))
+            pipeline.run_rewrite(RewritePlan(self.work, "master", private))
+            api.assert_not_called()
+
+    def test_reject_embedded_credentials_before_creating_backup_or_state(self) -> None:
+        backup = self.root / "no-backup"
+        for url in ("https://user:example@host.invalid/team/repo", "https://host.invalid/r?key=x"):
+            with self.assertRaises(pipeline.PipelineError) as error:
+                pipeline.run_rewrite(RewritePlan(self.work, "master", url, backup))
+            self.assertNotIn(url, str(error.exception))
+            self.assertFalse(backup.exists())
+            self.assertFalse(backup.with_suffix(".rewrite-state.json").exists())
+
+    def test_nudge_alone_cannot_publish_or_change_settings(self) -> None:
+        before = self._raw("show-ref")
+        with (
+            mock.patch.object(pipeline, "toggle_default_branch") as toggle,
+            self.assertRaisesRegex(pipeline.PipelineError, "requires --push"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                self.work, "master", "https://github.com/example/project",
+                self.root / "never-created", nudge_cache=True
+            ))
+        toggle.assert_not_called()
+        self.assertEqual(self._raw("show-ref"), before)
+
+    def test_remote_tip_must_match_before_nudge(self) -> None:
+        from ai_repo_sanitize import publish
+
+        backup = self.root / "backup"
+        with (
+            mock.patch.object(pipeline, "github_target", return_value=("example", "project")),
+            mock.patch.object(pipeline, "gh_available", return_value=True),
+            mock.patch.object(pipeline, "toggle_default_branch") as toggle,
+            mock.patch.object(pipeline, "contributors_via_api") as api,
+            mock.patch.object(publish, "publish"),
+            self.assertRaisesRegex(pipeline.PipelineError, "remote tip changed"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                self.work, "master", str(self.bare), backup, push=True, nudge_cache=True
+            ))
+        toggle.assert_not_called()
+        api.assert_not_called()
+
+    def test_opted_in_contributors_are_queried_only_after_push(self) -> None:
+        observed_tips: list[bytes] = []
+
+        def lookup(owner: str, name: str) -> None:
+            tip = subprocess.check_output(["git", "rev-parse", "master"], cwd=self.bare)
+            observed_tips.append(tip)
+
+        with (
+            mock.patch.object(pipeline, "github_target", return_value=("example", "project")),
+            mock.patch.object(pipeline, "contributors_via_api", side_effect=lookup) as api,
+        ):
+            result = pipeline.run_rewrite(RewritePlan(
+                self.work, "master", str(self.bare), self.root / "backup",
+                push=True, check_contributors=True
+            ))
+        api.assert_called_once_with("example", "project")
+        self.assertTrue(result.pushed)
+        self.assertEqual(observed_tips, [self._raw("rev-parse", "master")])
+
+    def test_author_drift_prevents_publication(self) -> None:
+        original = rewrite._apply
+        remote = self._raw("rev-parse", "HEAD")
+
+        def drift(work: Path, refs: dict[str, tuple[str, str]]) -> None:
+            original(work, refs)
+            self._amend_preserving_time("--no-edit", "--author", "Other <o@example.invalid>")
+            _git(work, "update-ref", "refs/remotes/origin/master", "HEAD")
+
+        with (
+            mock.patch.object(rewrite, "_apply", side_effect=drift),
+            self.assertRaisesRegex(git_utils.GitError, "author or committer changed"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                self.work, "master", str(self.bare), self.root / "backup", push=True
             ))
         self.assertEqual(subprocess.check_output(["git", "rev-parse", "master"], cwd=self.bare),
                          remote)
@@ -249,7 +454,7 @@ class EndToEndRewriteTest(unittest.TestCase):
     def test_backup_preserves_local_only_refs(self) -> None:
         _git(self.work, "checkout", "-b", "local-only")
         _git(self.work, "commit", "--allow-empty", "-m", "local", "-m",
-             "Co-authored-by: Codex <codex@example.com>")
+             "Co-authored-by: Claude <noreply@anthropic.com>")
         old = git_utils.git(self.work, "rev-parse", "HEAD").stdout.strip()
         _git(self.work, "checkout", "master")
         backup = self.root / "backup-local.git"
@@ -626,7 +831,7 @@ class EndToEndRewriteTest(unittest.TestCase):
         ):
             pipeline.run_rewrite(RewritePlan(
                 work_dir=self.work, branch="master", remote_url="https://github.com/owner/repo",
-                backup_dir=self.root / "nudge-mismatch.git", nudge_cache=True,
+                backup_dir=self.root / "nudge-mismatch.git", nudge_cache=True, push=True,
             ))
         after = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
@@ -667,7 +872,7 @@ class EndToEndRewriteTest(unittest.TestCase):
                 branch="master",
                 remote_url="https://github.com/owner/repo",
                 backup_dir=backup,
-                nudge_cache=True,
+                nudge_cache=True, push=True,
             ))
         state_path = backup.with_name(backup.name + ".rewrite-state.json")
         self.assertTrue(state_path.exists(), state_path)
@@ -679,7 +884,7 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertEqual(state["remote_url"], "https://github.com/owner/repo")
         self.assertEqual(state["work_dir"], str(self.work.resolve()))
         self.assertEqual(state["backup_dir"], str(backup.resolve()))
-        self.assertFalse(state["pushed"])
+        self.assertTrue(state["pushed"])
         self.assertIsNotNone(state.get("verified_tip"))
         self.assertIsNotNone(state.get("expected_remote"))
         self.assertIsNotNone(state.get("before_tree"))
@@ -1567,15 +1772,15 @@ class AllRefScanTest(unittest.TestCase):
                 ["git", "commit-tree", tree, "-m", "clean"], cwd=work,
                 capture_output=True, text=True, check=True,
             ).stdout.strip()
-            snapshot_log = git_utils._snapshot_log
+            read_batch = git_utils._read_batch
 
             def replace_before_log(
-                path: Path, ids: bytes, *args: str
-            ) -> subprocess.CompletedProcess[bytes]:
+                path: Path, ids: bytes, inspect: Callable[[bytes, bytes], None]
+            ) -> None:
                 _git(work, "update-ref", f"refs/replace/{original}", replacement)
-                return snapshot_log(path, ids, *args)
+                read_batch(path, ids, inspect)
 
-            with mock.patch.object(git_utils, "_snapshot_log", side_effect=replace_before_log):
+            with mock.patch.object(git_utils, "_read_batch", side_effect=replace_before_log):
                 result = pipeline.run_check(work)
             self.assertEqual([sha for sha, _ in result.offending], [original])
             for mode in ("check", "preview", "rewrite"):
@@ -1604,20 +1809,20 @@ class AllRefScanTest(unittest.TestCase):
                 ["git", "commit-tree", tree, "-p", original], cwd=work, input="later\n",
                 capture_output=True, text=True, check=True,
             ).stdout.strip()
-            snapshot_log = git_utils._snapshot_log
+            read_batch = git_utils._read_batch
 
             def change_ref(
-                path: Path, ids: bytes, *args: str
-            ) -> subprocess.CompletedProcess[bytes]:
+                path: Path, ids: bytes, inspect: Callable[[bytes, bytes], None]
+            ) -> None:
                 _git(work, "update-ref", "refs/heads/main", later)
-                return snapshot_log(path, ids, *args)
+                read_batch(path, ids, inspect)
 
-            with mock.patch.object(git_utils, "_snapshot_log", side_effect=change_ref):
+            with mock.patch.object(git_utils, "_read_batch", side_effect=change_ref):
                 result = pipeline.run_check(work)
             self.assertEqual(result.total, 1)
             self.assertEqual(result.offending[0][0], original)
             _git(work, "update-ref", "refs/heads/main", original)
-            with mock.patch.object(git_utils, "_snapshot_log", side_effect=change_ref):
+            with mock.patch.object(git_utils, "_read_batch", side_effect=change_ref):
                 preview = pipeline.preview_commits(work)
             self.assertEqual([sha for sha, _ in preview], [original])
 

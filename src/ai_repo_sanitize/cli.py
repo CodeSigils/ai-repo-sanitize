@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, patterns, pipeline
-from .git_utils import GitError
+from .git_utils import GitError, preview_rows
 
 __all__ = ["build_parser", "main"]
 
@@ -66,6 +66,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rewrite.add_argument("--backup-dir", type=Path, help="mirror backup path (required for --push)")
     rewrite.add_argument(
+        "--approve-removal",
+        action="append",
+        default=[],
+        metavar="FULL_SHA:LINE",
+        help="approve one ambiguous credit identified by preview; repeat for each reviewed line",
+    )
+    rewrite.add_argument(
+        "--check-contributors",
+        action="store_true",
+        help="query GitHub contributors after a successful GitHub push",
+    )
+    rewrite.add_argument(
         "--allow-signature-loss",
         action="store_true",
         help="accept loss of existing commit and tag signatures across all local refs",
@@ -73,12 +85,12 @@ def build_parser() -> argparse.ArgumentParser:
     rewrite.add_argument(
         "--push",
         action="store_true",
-        help="publish the rewrite with --force-with-lease after verification",
+        help="publish only the changed target branch with an explicit lease after verification",
     )
     rewrite.add_argument(
         "--nudge-cache",
         action="store_true",
-        help="last-resort sidebar-cache nudge via the gh CLI (undocumented, unsupported)",
+        help="after --push, create a scratch branch, switch GitHub defaults and restore them",
     )
     return parser
 
@@ -139,12 +151,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if result.offending else 0
 
         if args.command == "preview":
-            commits = pipeline.preview_commits(args.path)
+            matches = pipeline.run_check(args.path).offending
+            commits = preview_rows(matches)
+            review = [
+                {"id": f"{oid}:{line}", "reason": reason}
+                for oid, message in matches
+                for line, reason in patterns.review_lines(message).items()
+            ]
             if args.format == "json":
                 print(
                     json.dumps(
                         {
                             "command": "preview",
+                            "review_required": review,
                             "matching_commits": [
                                 {"sha": full_sha, "subject": subject}
                                 for full_sha, subject in commits
@@ -159,6 +178,8 @@ def main(argv: list[str] | None = None) -> int:
                 _print_commits(
                     f"{len(commits)} commit(s) with attribution across all refs:", commits
                 )
+                for item in review:
+                    print(f"review required: {item['id']} ({item['reason']})")
             return 0
 
         if args.command == "rewrite":
@@ -170,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
                 push=args.push,
                 nudge_cache=args.nudge_cache,
                 allow_signature_loss=args.allow_signature_loss,
+                approve_removal=tuple(args.approve_removal),
+                check_contributors=args.check_contributors,
             )
             report = pipeline.run_rewrite(plan)
             if report.skipped:
@@ -181,9 +204,14 @@ def main(argv: list[str] | None = None) -> int:
             if report.residual:
                 print(f"verify: FAILED - {len(report.residual)} commit(s) still match")
             else:
-                print("verify: clean - no attribution found")
+                print("verify: no attribution found in local refs")
+            change = "changed" if report.target_changed else "unchanged"
+            print(f"target: {plan.branch} {change}; {len(report.changed_refs)} local refs changed")
+            if report.outside_target:
+                print("outside publication target: " + ", ".join(report.outside_target))
             if report.pushed:
-                print(f"pushed: {plan.branch} via --force-with-lease")
+                print(f"pushed: {plan.branch} only via --force-with-lease")
+                print("Other remote refs were not updated. Check a fresh full clone for all refs.")
             if report.contributors is not None:
                 logins = ", ".join(report.contributors.logins[:10])
                 print(f"contributors snapshot: {logins or '(empty)'}")

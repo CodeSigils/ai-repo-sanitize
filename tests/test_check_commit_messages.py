@@ -36,7 +36,7 @@ class CommitMessageTests(unittest.TestCase):
         root = _SCRIPT.parents[1]
         with tempfile.TemporaryDirectory() as tmp:
             message = Path(tmp) / "message with spaces"
-            for credit, expected in (("Pat", 0), ("Sisyphus", 1)):
+            for credit, expected in (("Pat", 0), ("Devin Smith", 0), ("Sisyphus", 1)):
                 message.write_bytes(
                     b"docs: caf\xe9\n\nCo-authored-by: " + credit.encode() + b" <a@b>"
                 )
