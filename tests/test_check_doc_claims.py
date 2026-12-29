@@ -60,6 +60,12 @@ class ClaimsTests(unittest.TestCase):
         self.doc.write_text("run `uv sync --locked`\n", encoding="utf-8")
         self.assertEqual(self.checker.findings(root=self.tmp), [])
 
+    def test_missing_recovery_document_is_reported(self) -> None:
+        self.doc.write_text(
+            "```sh\ncommand\n```\nRead `docs/reference/recovery.md`", encoding="utf-8"
+        )
+        self.assertEqual(len(self.checker.findings(root=self.tmp)), 1)
+
     def test_http_token_skipped(self) -> None:
         self.doc.write_text("see `https://example.com/x`\n", encoding="utf-8")
         self.assertEqual(self.checker.findings(root=self.tmp), [])

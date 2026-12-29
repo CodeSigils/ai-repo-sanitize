@@ -8,17 +8,26 @@ ai-repo-sanitize manipulates commit history — a high-trust operation. Treat
 any defect as a security defect if it could cause a repository owner to
 believe attribution was removed when it was not, or to lose data.
 
-In particular, the matching trade-off in `src/ai_repo_sanitize/patterns.py`
-matters here:
+## Matching and publication boundaries
 
-- A `Co-authored-by` line is only removed when one of the known agent names
-  appears on it (so human co-authors are preserved by design).
-- A branded line (`Ultraworked with`, `Generated with`, `Assisted with`) is
-  always treated as AI attribution.
+The [matching policy](README.md#matching-and-review) recognizes complete
+candidate lines. Name and account matches are heuristics. A candidate can
+refer to a human or quote an example. Protect unverified identities, subjects
+and body text until an owner explicitly approves the exact commit and line.
+Report accidental deletion or missed machine credit privately with a
+minimal synthetic example. Never use an approval to suppress human credit.
 
-A finding that a name on the agent list matches an innocent human trailer, or
-that a variant phrasing bypasses the brand-line rule, is a legitimate security
-report against the pattern set — and a test change is the fix.
+Use a full, disposable single-worktree clone. Refuse hidden index entries
+and keep other processes from editing the checkout. The ref backup cannot
+recover pending filesystem edits. Local checks cover locally reachable
+history. A successful push updates one branch. Verify the destination
+separately before claiming repository-wide cleanup.
+
+Use credential-free remote URLs and a Git credential helper. The mirror
+configuration and [recovery marker](MAINTENANCE.md#logging-and-state)
+record the source. Keep them private. GitHub contributor lookup is opt-in
+after publication. A cache nudge is a separate remote write with its own
+approval, verification and recovery requirements.
 
 The signature guard detects signed-object markers without authenticating
 the signer. Treat unexpected signature loss without explicit approval,
@@ -38,8 +47,8 @@ comparison as data-loss defects. Preserve the mirror backup privately.
 
 ## Handling
 
-- Fixes land with a regression test in `tests/test_patterns.py` and an update
-  to `docs/` in the same commit, per `CONTRIBUTING.md`.
+- Fixes include a regression test in the affected suite and updated guidance.
+  Matcher changes also require `tests/test_patterns.py`.
 - Security fixes are released promptly and announced in the release notes.
 
 ## Commit and release integrity

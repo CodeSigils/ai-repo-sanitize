@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import git_utils
 from .git_utils import GitError
-from .patterns import has_attribution, strip_attribution
+from .patterns import has_attribution, review_lines, strip_attribution
 
 _SIGNATURES = (
     b"-----BEGIN PGP SIGNATURE-----",
@@ -23,6 +23,7 @@ class Commit:
     tree: bytes
     parents: tuple[str, ...]
     message_digest: bytes
+    identities: tuple[bytes, ...]
 
 
 @dataclass
@@ -32,8 +33,30 @@ class Snapshot:
     matches: set[str] = field(default_factory=set)
     signed_commits: int = 0
     signed_tags: set[str] = field(default_factory=set)
+    review: dict[str, str] = field(default_factory=dict)
 
-    def require_consent(self, approved: bool) -> None:
+    def has_match(self, ref: str) -> bool:
+        pending = [self.tips[ref]]
+        seen: set[str] = set()
+        while pending:
+            oid = pending.pop()
+            if oid in self.matches:
+                return True
+            if oid not in seen:
+                pending.extend(self.commits[oid].parents)
+                seen.add(oid)
+        return False
+
+    def require_consent(self, approved: bool, approvals: tuple[str, ...] = ()) -> None:
+        if set(approvals) - self.review.keys():
+            raise GitError("unknown or stale removal approval; run preview again")
+        missing = self.review.keys() - set(approvals)
+        if missing:
+            key = min(missing)
+            raise GitError(
+                f"review required at {key} ({self.review[key]}). Inspect preview and use "
+                "--approve-removal FULL_SHA:LINE only for each confirmed agent credit"
+            )
         if (self.signed_commits or self.signed_tags) and approved is not True:
             raise GitError(
                 f"rewrite risks signature loss across all refs: {self.signed_commits} signed "
@@ -57,6 +80,8 @@ class Snapshot:
             before, after = self.commits[old], actual.commits[new]
             if before.tree != after.tree or len(before.parents) != len(after.parents):
                 raise GitError(f"tree or parent count changed at {old}; refusing publication")
+            if before.identities != after.identities:
+                raise GitError(f"author or committer changed at {old}; refusing publication")
             if before.message_digest != after.message_digest:
                 raise GitError(f"unexpected message change at {old}; refusing publication")
             pending.extend(zip(before.parents, after.parents, strict=True))
@@ -83,11 +108,14 @@ def capture(work: Path, refs: dict[str, tuple[str, str]], *, clean: bool) -> Sna
         if has_attribution(message):
             result.matches.add(key)
             if clean:
-                message = strip_attribution(message)
+                for number, reason in review_lines(message).items():
+                    result.review[f"{key}:{number}"] = reason
+                message = strip_attribution(message, reviewed=True)
         parents = tuple(line[7:].decode("ascii") for line in lines if line.startswith(b"parent "))
-        result.commits[key] = Commit(lines[0], parents, sha256(message).digest())
+        identities = tuple(x for x in lines if x.startswith((b"author ", b"committer ")))
+        result.commits[key] = Commit(lines[0], parents, sha256(message).digest(), identities)
 
-    git_utils._checked_commit_ids(work, inspect=inspect)
+    git_utils.visit_commits(work, inspect)
     for commit in result.commits.values():
         if any(parent not in result.commits for parent in commit.parents):
             raise GitError("incomplete ancestry during history inspection")

@@ -1,6 +1,6 @@
 # Documentation
 
-> Last reviewed: 2026-12-16
+> Last reviewed: 2026-12-29
 
 This index maps the documentation to the [Diátaxis](https://diataxis.fr/) framework to help both humans and agents find what they need quickly.
 
@@ -21,12 +21,14 @@ This index maps the documentation to the [Diátaxis](https://diataxis.fr/) frame
 - [Canonical validation gate](../CONTRIBUTING.md#canonical-validation-gate) — Exact commands to run before claiming completion.
 - [Maintenance](../MAINTENANCE.md) — Daily operations, CI, hooks, PR hygiene/readiness, releases, and troubleshooting.
 - [Agent Guidance](../AGENTS.md) — Agent-oriented runbook and guardrails.
+- [Review ambiguous credits](../README.md#matching-and-review) — Inspect exact commit and line decisions.
+- [Recover an interrupted rewrite](../MAINTENANCE.md#logging-and-state) — Interpret the marker before taking action.
 - [Report a vulnerability](../SECURITY.md#reporting) — Private reporting process.
 
 ## Look up (Reference)
 *Information-oriented — facts while working.*
 
-- [Exit codes & flags](../README.md#exit-codes) — CLI contract.
+- [Exit codes](../README.md#exit-codes) — CLI contract.
 - [CI layout](../MAINTENANCE.md#ci-layout) — Jobs, triggers, and enforcement.
 - [CI workflow-to-script map](reference/ci-workflow-map.md) — Discoverable local script wiring with a parity check.
 - [Go migration decision record](reference/go-migration-contract.md) — Retired Go-port decision and reusable verification lesson.
