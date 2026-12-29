@@ -901,6 +901,16 @@ absent); awesome-agent-trust has no hooks at all.
     signal only, and `ROADMAP.md`'s behavior-completeness contract deliberately
     rejects a blanket line-coverage target.
 
+25. **Source archive contents (2026-12-29).** At `5dc446b`, Git reported a clean
+    checkout while the locally built source archive included 68 generated
+    Graphify files (3,649,939 bytes) ignored via Git's local exclude file.
+    A fresh clone and the downloaded v0.2.0 source archive contained only
+    tracked files plus `PKG-INFO`. Exclude the generated directory in the
+    build configuration and compare published paths and bytes with the
+    checkout using [the release checker](scripts/check-release.py).
+    The installed-wheel drill uses disposable file-only remotes and checks
+    recovery after a lost response. It never switches a live GitHub default.
+
 ## 6. Reference URLs
 
 - man page: <https://manpages.debian.org/testing/git-filter-repo/git-filter-repo.1.en.html>

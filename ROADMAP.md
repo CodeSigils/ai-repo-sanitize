@@ -178,7 +178,7 @@ breaks.
   optional for the sole-maintainer policy; revisit it only if a second
   maintainer becomes available.
 
-## Audit follow-up (unreleased)
+## v0.3.0 audit follow-up
 
 - The shared rewrite preflight covers worktrees, index flags and literal
   target names. Raw object scanning and per-line review protect message and
@@ -187,29 +187,22 @@ breaks.
 - The [recovery guide](MAINTENANCE.md#logging-and-state) owns the phase table.
   The claims checker includes operational documentation and report paths.
 
+- The [credit matrix](tests/test_release_matrix.py) checks raw messages
+  across the hook, proposed-message check, history scan, preview and rewrite.
+  The [recovery drill](tests/test_integration.py) simulates an accepted push
+  with a lost response and restores both original tips from the mirror.
+- [Release checks](MAINTENANCE.md#releasing) compare archive contents and
+  versions and exercise both scenarios against the installed wheel. The
+  2026-12-29 audit found 68 local Graphify files in a source build. The
+  published v0.2.0 source archive and the clean checkout were unaffected.
+
 ## Next audit and release checks
 
-The 2026-12-29 audit used disposable repositories. A separately installed
-wheel preserved pending files, rejected shallow scans and invalid branch
-expressions, and required the exact line approval for a Unicode subject.
-A fresh clone still exposed the untouched sibling branch after a single
-branch push. GitHub API calls were mocked. No live cache toggle was tested.
-
-1. **Before the next release**, repeat the installed-wheel tests on the
-   release candidate. Add a shared fixture matrix across `check --message-file`,
-   history `check`, `preview`, the repository hook and `rewrite`. Include
-   human names, quoted examples, duplicate credits and mixed line endings.
-   Assert exact surviving bytes, approval IDs and unchanged refs on refusal.
-2. **Exercise recovery end to end** in a disposable clone and bare remote.
-   Follow the [phase table](MAINTENANCE.md#logging-and-state) after a simulated
-   interruption, including an accepted push whose response is lost. Verify
-   the mirror can restore local-only refs and compare remote tips before
-   any retry. Keep GitHub settings and contributor requests mocked.
-3. **Measure large histories** before adding more scanning infrastructure.
+1. **Measure large histories** before adding more scanning infrastructure.
    Record elapsed time, peak memory and Git process counts for a long clean
    history and one with scattered matches. Compare full scans with the CI
    missing-base fallback. Use the same commit set and verify identical findings.
-4. **Review downstream adoption** after a tagged release passes its checks.
+2. **Review downstream adoption** after a tagged release passes its checks.
    Recheck the README examples against the published artifact, then propose
    pin updates separately for consumers. Keep existing pins until approved.
 

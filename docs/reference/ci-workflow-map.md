@@ -50,18 +50,22 @@ that answers it. No summary below overrides the source it points to.
 
 | Workflow | Job or step | Local script | Purpose |
 | --- | --- | --- | --- |
+| [ci.yml](../../.github/workflows/ci.yml) | `quality` / Verify release artifacts and installed CLI | [`scripts/check-release.py`](../../scripts/check-release.py) | Check source and wheel contents and exercise the installed CLI. |
 | [ci.yml](../../.github/workflows/ci.yml) | `quality` / Commit-message policy | [`scripts/check-commit-messages.py`](../../scripts/check-commit-messages.py) | Check new commits, or scan reachable attribution when a push base is unavailable. |
 | [ci.yml](../../.github/workflows/ci.yml) | `quality` / Docs contract | [`scripts/validate-docs.py`](../../scripts/validate-docs.py) | Enforce documentation and CI-map contracts. |
 | [ci.yml](../../.github/workflows/ci.yml) | `quality` / Doc coverage warning | [`scripts/check-doc-coverage.py`](../../scripts/check-doc-coverage.py) | Warn when an available range changes code without related documentation. |
 | [ci.yml](../../.github/workflows/ci.yml) | `quality` / Doc claims check | [`scripts/check-doc-claims.py`](../../scripts/check-doc-claims.py) | Reject documented backticked repo paths that do not exist. |
+| [release.yml](../../.github/workflows/release.yml) | `release` / Verify release artifacts and installed CLI | [`scripts/check-release.py`](../../scripts/check-release.py) | Verify both archives and the installed CLI against the tag before upload. |
 | [release.yml](../../.github/workflows/release.yml) | `verify-release` / Docs contract | [`scripts/validate-docs.py`](../../scripts/validate-docs.py) | Re-run the documentation contract before publishing a tag. |
 | [release.yml](../../.github/workflows/release.yml) | `verify-release` / Doc claims check | [`scripts/check-doc-claims.py`](../../scripts/check-doc-claims.py) | Re-run path-claim validation before publishing a tag. |
 
 <!-- ci-script-map: workflow=.github/workflows/ci.yml script=scripts/check-commit-messages.py -->
 <!-- ci-script-map: workflow=.github/workflows/ci.yml script=scripts/check-doc-claims.py -->
 <!-- ci-script-map: workflow=.github/workflows/ci.yml script=scripts/check-doc-coverage.py -->
+<!-- ci-script-map: workflow=.github/workflows/ci.yml script=scripts/check-release.py -->
 <!-- ci-script-map: workflow=.github/workflows/ci.yml script=scripts/validate-docs.py -->
 <!-- ci-script-map: workflow=.github/workflows/release.yml script=scripts/check-doc-claims.py -->
+<!-- ci-script-map: workflow=.github/workflows/release.yml script=scripts/check-release.py -->
 <!-- ci-script-map: workflow=.github/workflows/release.yml script=scripts/validate-docs.py -->
 
 ## Scheduled and manual maintenance workflows

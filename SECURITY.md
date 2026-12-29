@@ -55,7 +55,9 @@ comparison as data-loss defects. Preserve the mirror backup privately.
 
 - Releases require a `v*.*.*` tag whose commit is reachable from `master`; the
   release workflow reruns the canonical gate before it receives write
-  permission to publish.
+  permission to publish. Before upload, the release job checks the tag,
+  package metadata, source manifest, wheel modules and installed CLI using
+  the [release checks](MAINTENANCE.md#releasing).
 - The `validate` workflow (`ci.yml`) runs the canonical gate on every push to
   `master`, tag push, and pull request. External URLs documented in the
   repository are re-checked separately by `url-audit.yml` on a weekly schedule

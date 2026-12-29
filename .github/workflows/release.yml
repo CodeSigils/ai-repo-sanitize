@@ -62,6 +62,8 @@ jobs:
         run: uv sync --locked
       - name: Build distributions
         run: uv build
+      - name: Verify release artifacts and installed CLI
+        run: uv run --locked python scripts/check-release.py --tag "$GITHUB_REF_NAME"
       - name: Create GitHub Release
         # gh is preinstalled on runners; GITHUB_REF_NAME is the triggering tag.
         # gh in Actions needs the token passed explicitly (auto-provisioned
