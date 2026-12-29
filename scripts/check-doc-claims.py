@@ -28,8 +28,8 @@ REQUIRED_DOCS = (
 
 ROOT = Path(__file__).resolve().parent.parent
 
-_TOKEN_RE = re.compile(r"`([^`]+)`")
-_CODE_PREFIXES = ("src/", "scripts/", "tests/", ".githooks/", ".github/")
+_TOKEN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_CODE_PREFIXES = ("src/", "scripts/", "tests/", ".githooks/", ".github/", "docs/", "reports/")
 _BARE_FILES = ("pyproject.toml", "uv.lock", ".python-version", ".gitignore")
 _TRAILING_PUNCT = ".,;:!?"
 
@@ -38,8 +38,8 @@ def claimed_paths(doc_text: str) -> list[str]:
     """Backticked relative-path tokens in *doc_text* that name repo files."""
     claimed: list[str] = []
     for token in _TOKEN_RE.findall(doc_text):
-        token = token.strip()
-        if not token or token.endswith("/"):
+        token = token.strip().partition("::")[0]
+        if not token or token.endswith("/") or "*" in token:
             continue
         if any(needle in token for needle in (" ", "$", "{", "http")):
             continue
