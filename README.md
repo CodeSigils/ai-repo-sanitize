@@ -14,10 +14,11 @@ This tool grew out of [an unexpected co-author credit on GitHub](https://codesig
 It works on message text such as `Co-authored-by: Claude <noreply@anthropic.com>`.
 It does not change author identities or guarantee a GitHub sidebar refresh.
 
-> **Version scope** — This README describes the current source. The pinned
-> v0.2.0 examples below use the released scanner. The narrower matching rules,
-> line approvals, shallow-clone refusal and `--check-contributors` are unreleased.
-> Use [the current source](#run-from-source) for the audited rewrite flow.
+> **Upgrading from v0.2.0** — v0.3.0 narrows automatic removal and requires
+> exact line approvals for ambiguous credits. Use a full clone for history
+> checks. GitHub contributor lookup now requires `--check-contributors` and
+> a successful push. Read the [matching rules](#matching-and-review)
+> before running an existing rewrite command.
 
 ## How a rewrite works
 
@@ -79,13 +80,13 @@ Requirements: `git`, Python 3.10 or newer, and
 with this command:
 
 ```bash
-uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.2.0 \
+uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.0 \
   ai-repo-sanitize check --path .
 ```
 
 `uvx` downloads the named GitHub revision (a release tag in this example),
 runs `ai-repo-sanitize` in a temporary isolated environment, then leaves no
-persistent tool installation. Replace `@v0.2.0` with a later released tag or a
+persistent tool installation. Replace `@v0.3.0` with a later released tag or a
 full 40-character commit SHA; do not track `master` in automation.
 
 ## Run from source
@@ -221,7 +222,7 @@ steps:
     with:
       version: "0.11.7"
   - name: Fail on AI attribution trailers
-    run: uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.2.0 ai-repo-sanitize check --path .
+    run: uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.0 ai-repo-sanitize check --path .
 ```
 
 Review action pins alongside [ci.yml](.github/workflows/ci.yml). Pin the tool
@@ -230,7 +231,7 @@ For structured evidence, use `--format json` on that same step and retain its
 exit status. The following commands install the release persistently.
 
 ```bash
-uv tool install git+https://github.com/CodeSigils/ai-repo-sanitize@v0.2.0
+uv tool install git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.0
 export PATH="$PATH:$(uv tool dir --bin)"
 ai-repo-sanitize check --path .
 ```
@@ -344,10 +345,11 @@ flowchart TD
     Tag["Version tag push"] --> Validate
     Tag --> Gate["release.yml verification and master ancestry check"]
     Validate --> Lint["actionlint"]
-    Validate --> Quality["Quality checks and pytest on Python 3.14"]
+    Validate --> Quality["Quality, tests and packaging on Python 3.14"]
     Validate --> Compat["unittest on Python 3.10 through 3.14"]
     Downstream --> Smoke["Run uvx against clean and attributed fixtures"]
-    Gate --> Build["Build distributions and create GitHub release"]
+    Gate --> Build["Build and verify archives and installed CLI"]
+    Build --> Upload["Create GitHub release"]
 ```
 
 See the [workflow-to-script map](docs/reference/ci-workflow-map.md) for

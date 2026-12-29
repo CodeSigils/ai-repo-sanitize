@@ -79,10 +79,12 @@ WORKFLOW_SCRIPT_MAP: tuple[tuple[str, str], ...] = (
     (".github/workflows/ci.yml", "scripts/check-commit-messages.py"),
     (".github/workflows/ci.yml", "scripts/check-doc-claims.py"),
     (".github/workflows/ci.yml", "scripts/check-doc-coverage.py"),
+    (".github/workflows/ci.yml", "scripts/check-release.py"),
     (".github/workflows/ci.yml", "scripts/validate-docs.py"),
     (".github/workflows/pr-hygiene.yml", "scripts/check-pr-hygiene.py"),
     (".github/workflows/pr-readiness.yml", "scripts/check-pr-readiness.py"),
     (".github/workflows/release.yml", "scripts/check-doc-claims.py"),
+    (".github/workflows/release.yml", "scripts/check-release.py"),
     (".github/workflows/release.yml", "scripts/validate-docs.py"),
     (".github/workflows/url-audit.yml", "scripts/verify-urls.py"),
 )

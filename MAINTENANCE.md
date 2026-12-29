@@ -247,29 +247,44 @@ file as the source of truth for what is validated and when.
 
 ## Releasing
 
-Releases are tag-driven and mostly automatic:
+Use a minor version for new behavior before 1.0 and a patch for bugfix-only
+hardening. Update `pyproject.toml`, `src/ai_repo_sanitize/__init__.py`,
+`uv.lock`, README examples and the roadmap together. Review the lockfile
+diff to preserve unrelated dependency versions.
 
-1. From `master` with the canonical gate green, create an annotated tag:
-   `git tag -a vX.Y.Z -m "..."` and push it: `git push origin vX.Y.Z`.
-2. The tag push fires `.github/workflows/release.yml`
-   (`on: push tags: v*.*.*`), first verifies that the tagged commit is
-   reachable from `master`, then reruns the canonical gate before the
-   write-permitted release job builds distributions with `uv build` and
-   creates the GitHub Release from `dist/*` with auto-generated notes.
-3. The tag push also re-runs `.github/workflows/ci.yml`; its result is useful
-   independent evidence, while the release workflow's preflight is the
-   release gate. Distributions are attached to the GitHub Release; the project
-   does not publish packages to PyPI.
-4. Refine the release notes afterwards with `gh release edit vX.Y.Z` (or the
-   web UI).
+From a fresh checkout of the intended `master` commit, run the
+[canonical gate](CONTRIBUTING.md#canonical-validation-gate), then test the
+prospective tag in a new output directory. Set `tag` to the intended version.
+
+```sh
+tag=v0.3.0
+artifacts=$(mktemp -d)
+uv build --out-dir "$artifacts"
+uv run --locked python scripts/check-release.py --dist "$artifacts" --tag "$tag"
+```
+
+The [release checker](scripts/check-release.py) compares both archives to
+tracked files, checks versions, installs the wheel in a temporary environment
+and runs the credit matrix and recovery drill. Git's local excludes alone
+cannot keep files out of a source archive. Keep generated `graphify-out/`
+data outside distributions. Investigate unexpected files before tagging.
+
+1. With publication approval, confirm the checked commit still matches
+   `origin/master` and the tag is unused. Create an annotated tag with
+   `git tag -a "$tag" -m "Release $tag"` and push `git push origin "$tag"`.
+2. `.github/workflows/release.yml` verifies ancestry and repeats the canonical
+   gate. The release job builds fresh archives, checks them against the actual
+   tag and exercises the installed wheel before creating the GitHub Release.
+   The separate validation workflow also runs on version tags.
+3. Confirm both workflows pass. Download the published pair into a fresh
+   directory and repeat the checker at the tagged checkout. Verify the pinned
+   README example, then review consumer updates separately. Publication is
+   to GitHub Releases only. Use `gh release edit` for release notes.
 
 Transport is SSH (`git@github.com:CodeSigils/ai-repo-sanitize.git`) — no token
 machinery is needed locally. Tokens only appear inside workflows (`gh release
 create` sets `GH_TOKEN` explicitly; auto-provisioned tokens are not picked up
 otherwise) or as a one-off HTTPS fallback (see Troubleshooting).
-
-The signature and message protections ship in `v0.2.0`. Use a minor version
-for new behavior before 1.0 and a patch for bugfix-only hardening.
 
 ## The rewrite flow, in summary
 

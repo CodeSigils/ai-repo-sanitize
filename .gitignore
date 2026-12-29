@@ -70,6 +70,7 @@ ehthumbs.db
 *~
 
 # Agent runtime data (user-local, not repo config)
+graphify-out/
 .agents/
 .hermes/
 .claude/
