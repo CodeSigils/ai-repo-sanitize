@@ -1,6 +1,6 @@
 # Maintenance
 
-> Last reviewed: 2026-11-22
+> Last reviewed: 2026-12-29
 
 Operational guide for maintainers of `ai-repo-sanitize`. For contribution
 workflow see [CONTRIBUTING.md](CONTRIBUTING.md); for security matters see
@@ -67,7 +67,7 @@ Commit `pyproject.toml` and `uv.lock` together.
 
 `git-filter-repo` belongs in that development group because the end-to-end
 rewrite test and CI quality environment need it. It remains outside normal
-package installation: `check`, `preview`, and `hook` are stdlib-only, while
+package installation: `check` (including `--message-file`) and `preview` are stdlib-only, while
 `rewrite` requires the separately installed external executable. This keeps
 read-only users from receiving a history-rewrite tool they do not need.
 
@@ -80,11 +80,9 @@ First merge cycle (2026-10-20): `setup-uv` 10.3.0, `ruff` 0.17.1, and
 `ty` 0.0.89 landed as squash merges; Dependabot auto-closed the stale
 single-`ty` PR and reopened the bump as one grouped PR, which is expected
 regrouping after a mid-cycle merge, not an error. Squash-merging a bot PR
-pushes a `dependabot[bot]`-authored commit, so the `quality` job's push-path
-commit-message check exempts that author from body labels. The pull-request
-path identifies a Dependabot PR from `pull_request.user.login`, not the
-workflow trigger actor, so a maintainer's supported branch update does not
-remove that exemption. Both paths still reject attribution trailers. With
+pushes a `dependabot[bot]`-authored commit. For pushes and PRs, CI applies
+the body exemption per commit by author name. Attribution checks apply to
+every author. With
 Dependabot security updates enabled the same day,
 watch whether security-update PRs actually appear — the sibling repository
 went months with the feature on and zero security PRs.
@@ -161,8 +159,11 @@ workflow.
 
    ```bash
    audit_dir=$(mktemp -d "${TMPDIR:-/tmp}/ai-repo-sanitize-audit.XXXXXX")
-   git clone --filter=blob:none https://github.com/OWNER/REPOSITORY.git "$audit_dir/repository"
+   git clone https://github.com/OWNER/REPOSITORY.git "$audit_dir/repository"
    ```
+
+   Use a full clone. Both read-only modes reject partial clones and promisor
+   remotes before scanning.
 
 2. Capture the source state and the checked-ref versus all-ref counts before
    scanning, so the report can state the exact scope that was scanned:
@@ -214,9 +215,10 @@ breaks anything.
 - **quality** — `uv sync --locked`, shellcheck the hooks, then the
   canonical gate: `ruff check .`, `ty check`, `pytest`, `validate-docs.py`;
   it checks each newly introduced commit for attribution trailers and required
-  rationale labels (Dependabot is exempt from body labels on the push path by
-  commit author and on the pull-request path by PR author, never from
-  attribution checks);
+  rationale labels (except for Dependabot-authored messages). For a new
+  branch or an unavailable previous push tip, scan the new tip's entire
+  history for attribution only and skip the advisory doc comparison.
+  Pull request ranges require both endpoints. For available ranges,
   a datadef-style doc-coverage step warns (never fails) when a code change
   ships without a matching docs change; a codocia-class claims check fails
   when a doc references a backticked repo path that does not exist;
@@ -266,23 +268,25 @@ machinery is needed locally. Tokens only appear inside workflows (`gh release
 create` sets `GH_TOKEN` explicitly; auto-provisioned tokens are not picked up
 otherwise) or as a one-off HTTPS fallback (see Troubleshooting).
 
-SemVer: the next behavior change ships as `v0.2.0`; bugfix-only hardening
-stays a patch.
+The signature and message protections ship in `v0.2.0`. Use a minor version
+for new behavior before 1.0 and a patch for bugfix-only hardening.
 
 ## The rewrite flow, in summary
 
 The tool's own `rewrite` command is the safe wrapper around `git filter-repo`.
 Maintainers who run it on a real repository should remember:
 
-1. A **mirror backup** is created before anything is rewritten — it is the
-   escape hatch. Never skip it. The tool does not currently provide an
-   automated restore command; recovery from the mirror backup is a manual
-   operator action. For backup-using runs the tool also writes a durable phase
-   marker `<backup>.rewrite-state.json` (atomic JSON) recording rewrite/publish
-   progress for operator inspection after interruption; there is no automated
-   restore/recovery command.
-2. The rewrite is **message-only**; the gate compares the tree SHA before and
-   after, and aborts when they differ.
+1. With no matches, the tool skips the entire mutation path. Otherwise
+   it checks for signatures across all planned refs before creating a
+   backup. Record the owner's explicit decision before using
+   `--allow-signature-loss`. If signatures must survive, stop. The tool
+   cannot re-sign. See the [signed-history findings](reports/doom-config-sanitizer-check.md).
+2. Keep a **mirror backup**. The CLI requires it for publication and accepts
+   it for a local trial. Backup runs write `<backup>.rewrite-state.json` for
+   manual recovery. After filtering, the tool verifies trees, ordered
+   ancestry and expected message bytes by digest for all reachable commits.
+   On failure, inspect the backup and discard the trial as a publication
+   candidate. There is no automatic restoration.
 3. A residual scan re-checks every rewritten message for the pattern; a
    non-empty result aborts before any push.
 4. Publishing is **explicit** (`--push`) and uses an explicit

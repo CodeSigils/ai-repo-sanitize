@@ -1,6 +1,6 @@
 # Research and Decisions (RESEARCH.md)
 
-Last reviewed: 2026-12-13. Reference document: cites the external sources and records the
+Last reviewed: 2026-12-29. Reference document: cites the external sources and records the
 design decisions built on them. Re-verify relevant findings when a behavior or validation
 contract changes.
 
@@ -147,9 +147,9 @@ contract changes.
     and force-pushes, and has no bypass actors; approval remains optional for
     the sole-maintainer policy. A maintainer-triggered GitHub branch update
     exposed a related CI bug: `github.actor` is the updater, not the PR owner.
-    The Dependabot generated-message exemption must use
-    `github.event.pull_request.user.login`, while attribution detection stays
-    mandatory. Sources checked 2026-11-06: GitHub's default/advanced setup,
+    The workflow then used `github.event.pull_request.user.login` to identify
+    Dependabot PRs. The 2026-12-29 change below narrows the body exemption
+    to individual commits. Sources checked 2026-11-06: GitHub's default/advanced setup,
     setup-type, and default-setup evaluation documentation.
 
   - **Explicit push lease during Go migration (2026-12-13)** — [Git's
@@ -609,10 +609,11 @@ absent); awesome-agent-trust has no hooks at all.
    known agent names (`sisyphus, claude, opencode, codex, copilot, cursor, devin`) appears on
    the line; branded lines (`ultraworked|generated|assisted with`) are always removed. This is
    a documented trade-off, covered by tests.
-3. **Minimal destructive rewrite.** Only matching lines are removed and trailing blanks
-   trimmed; line-ending style (CRLF vs LF) is preserved — verified by test.
+3. **Message preservation.** Return unmatched bytes unchanged. For matched
+   messages, remove matching lines, trim trailing blanks and terminate a
+   nonempty result with LF.
 4. **Shell-free Python, POSIX-only shell.** Python paths invoke git with argv lists, never a
-   shell. The commit-msg hook uses only POSIX grep flags (`-E -i`), never `-P` or `\b`.
+   shell. The commit-msg hook delegates to the Python detector.
    `git log --grep` means no external grep binary is needed for preview/check.
 5. **Push is explicit.** The rewrite is local unless `--push` is given; publication uses
    `--force-with-lease`; the cache nudge requires `--nudge-cache` and is never automatic.
@@ -932,7 +933,8 @@ absent); awesome-agent-trust has no hooks at all.
 - Diátaxis how-to guides: <https://diataxis.fr/how-to-guides/>
 - Diátaxis reference: <https://diataxis.fr/reference/>
 - declaudify: <https://github.com/ParkerrDev/declaudify>
-- git-attribution: <https://github.com/Londopy/git-attribution>
+- Historical source `Londopy/git-attribution` returned HTTP 404 in the
+  2026-12-28 URL audit and again on 2026-12-29. No current decision relies on it.
 - GitHub Actions YAML anchors feature request: <https://github.com/actions/runner/issues/1182>
 - action-validator "anchors aren't allowed": <https://github.com/mpalmer/action-validator/issues/7>
 - action-validator "YAML references aren't supported": <https://github.com/mpalmer/action-validator/issues/70>
@@ -1001,6 +1003,25 @@ land *before* implementation so the change is informed, not improvised.
   name-pattern behavior, not GitHub identity verification: a legitimate
   co-author whose trailer contains a configured agent name would still be
   flagged.
+- **Signed history (2026-12-29)** — the [doom-config report](reports/doom-config-sanitizer-check.md)
+  records two confirmed matches and the separate disposable rewrite trial.
+  [Git signature formats](https://git-scm.com/docs/gitformat-signature)
+  distinguish commit headers, embedded merge tags and signed tag payloads.
+  Inspect raw objects across the planned refs before filtering. Presence is
+  sufficient to require consent, regardless of trust or signature validity.
+  The [filter-repo manual](https://github.com/newren/git-filter-repo/blob/main/Documentation/git-filter-repo.txt)
+  documents hash substitution and message re-encoding. Disable both, apply the
+  cleaner only to commit messages and independently compare expected message
+  digests and trees along ordered parent paths. This avoids reliance on
+  cumulative commit maps. Clean history skips the backend entirely.
+- **Prevention (2026-12-29)** — [Git hooks](https://git-scm.com/docs/githooks)
+  document the message-file argument and nonzero rejection status. Offer
+  `check --message-file` for downstream hooks. The project hook also checks
+  rationale labels. For mixed ranges, applying one bot exemption to a whole
+  push or PR could exempt unrelated human commits. Evaluate each commit's
+  author for label policy only and always scan attribution. When the old
+  push tip is missing, the Doom incident above shows why range checks need
+  an attribution scan from the new tip. Skip only the unavailable comparison.
 - **Third-party CI integration** — completed 2026-10-11. The downstream shape
   is the one-step `uvx --from git+<repository-url>@<version|sha> ai-repo-sanitize check`
   under setup-uv: a plain step, not a custom action, so a consumer who asked
