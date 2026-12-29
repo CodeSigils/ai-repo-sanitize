@@ -1,9 +1,8 @@
 """End-to-end pipeline: the guarded sequence from the article.
 
-Safety is the product: a mirror backup exists before anything is rewritten,
-the rewritten tip must point at the *same* tree as the original, and no
-attribution may remain before a push is even considered. A push only happens
-when the caller passes ``push=True``.
+A rewrite requires consent for signature loss and verifies reachable trees,
+ancestry and message bytes. Publication also requires a mirror backup, a
+clean residual scan and explicit ``push=True``.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import git_utils, publish, rewrite, verify
+from . import git_utils, history, publish, rewrite, verify
 from .platform import (
     ContributorsSnapshot,
     contributors_via_api,
@@ -47,6 +46,7 @@ class RewritePlan:
     backup_dir: Path | None = None
     push: bool = False
     nudge_cache: bool = False
+    allow_signature_loss: bool = False
 
 
 @dataclass
@@ -60,6 +60,7 @@ class RewriteReport:
     residual: list[tuple[str, bytes]] = field(default_factory=list)
     pushed: bool = False
     contributors: ContributorsSnapshot | None = None
+    skipped: bool = False
 
 
 def _is_linked_worktree(work: Path) -> bool:
@@ -358,7 +359,6 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         raise PipelineError("--push requires an absolute local path or a full remote URL")
     expected_remote: str | None = None
     backup_source: str | None = None
-    backed_up_refs: dict[str, tuple[str, str]] | None = None
     nudge_target = github_target(plan.remote_url or "") if plan.nudge_cache else None
     if plan.nudge_cache and nudge_target is None:
         raise PipelineError("--nudge-cache requires a github.com HTTPS or SSH remote URL")
@@ -367,6 +367,17 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
 
     before = _require_target_branch(work, plan.branch)
     report.before_tree = before
+    if (plan.push or plan.nudge_cache) and plan.backup_dir is None:
+        raise PipelineError("rewrite with --push/--nudge-cache requires --backup-dir")
+    backed_up_refs = rewrite._ref_fingerprint(work)
+    snapshot = history.capture(work, backed_up_refs, clean=True)
+    if rewrite._ref_fingerprint(work) != backed_up_refs:
+        raise PipelineError("local refs changed during preflight; refusing rewrite")
+    if not snapshot.matches:
+        report.skipped = True
+        report.after_tree = before
+        return report
+    snapshot.require_consent(plan.allow_signature_loss)
 
     # Step 0 - mirror backup (the escape hatch). Refuse to overwrite one.
     if plan.backup_dir is not None:
@@ -381,7 +392,6 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
             raise PipelineError("--backup-dir requires --remote-url (mirror backup needs a source)")
         backup.parent.mkdir(parents=True, exist_ok=True)
         git_utils.git(work.parent, "clone", "--mirror", "--", plan.remote_url, str(backup))
-        backed_up_refs = rewrite._ref_fingerprint(work)
         backup_refs = rewrite._ref_fingerprint(backup)
         prefix = "refs/sanitize-backup/"
         if any(ref.startswith(prefix) for ref in backup_refs):
@@ -413,8 +423,6 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
             expected_remote = backup_tip.stdout.strip()
             if local_tip.stdout.strip() != expected_remote:
                 raise PipelineError("local branch does not match the backed-up remote tip")
-    elif plan.push or plan.nudge_cache:
-        raise PipelineError("rewrite with --push/--nudge-cache requires --backup-dir")
 
     _write_state(
         plan.backup_dir,
@@ -426,11 +434,16 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         expected_remote=expected_remote,
     )
 
-    # Step 1 - preview: exactly what the rewrite will drop.
+    # Step 1 - require preview and the raw object scan to agree.
     report.preview = git_utils.preview_matches(work)
 
-    # Step 2 - rewrite messages only.
-    rewrite.rewrite_messages(work, expected_refs=backed_up_refs)
+    if {sha for sha, _ in report.preview} != snapshot.matches:
+        raise PipelineError("preview differs from raw attribution scan; refusing rewrite")
+    if rewrite._ref_fingerprint(work) != backed_up_refs:
+        raise git_utils.GitError("local refs changed after backup; refusing rewrite")
+
+    # Step 2 - filter only after consent and backup checks.
+    rewrite._apply(work, backed_up_refs)
     _write_state(
         plan.backup_dir,
         phase="rewritten-unverified",
@@ -441,7 +454,9 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
         expected_remote=expected_remote,
     )
 
-    # Step 3 - verify: same tree, no attribution left. Hard gates.
+    # Step 3 - verify every message and tree before allowing publication.
+    verified_refs = rewrite._ref_fingerprint(work)
+    snapshot.verify(history.capture(work, verified_refs, clean=False))
     after = git_utils.current_tree(work, plan.branch)
     report.after_tree = after
     if not verify.tree_unchanged(work, plan.branch, before):
@@ -456,6 +471,8 @@ def run_rewrite(plan: RewritePlan) -> RewriteReport:
     if tip_result.returncode or not tip_result.stdout.strip():
         raise PipelineError("could not read rewritten branch tip")
     verified_tip = tip_result.stdout.strip()
+    if verified_refs[branch_ref][0] != verified_tip:
+        raise PipelineError("branch tip changed after history verification")
     tip_tree = git_utils.git(
         work, "--no-replace-objects", "rev-parse", "--verify", f"{verified_tip}^{{tree}}",
         check=False,

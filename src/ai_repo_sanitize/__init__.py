@@ -8,4 +8,4 @@ Three modes, one pattern library:
                force-with-lease push (push only when explicitly requested)
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

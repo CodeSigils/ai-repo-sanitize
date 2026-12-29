@@ -1,6 +1,6 @@
 # Security Policy
 
-> Last reviewed: 2026-10-12
+> Last reviewed: 2026-12-29
 
 ## Scope
 
@@ -19,6 +19,11 @@ matters here:
 A finding that a name on the agent list matches an innocent human trailer, or
 that a variant phrasing bypasses the brand-line rule, is a legitimate security
 report against the pattern set — and a test change is the fix.
+
+The signature guard detects signed-object markers without authenticating
+the signer. Treat unexpected signature loss without explicit approval,
+changes to unmatched message bytes or publication after a failed history
+comparison as data-loss defects. Preserve the mirror backup privately.
 
 ## Reporting
 
@@ -52,7 +57,7 @@ report against the pattern set — and a test change is the fix.
 
 ## Dependency policy
 
-- Runtime dependencies are intentionally minimal (the stdlib). The only
-  external binary invoked is `git` (and `gh` for the optional cache-nudge).
+- Runtime dependencies are intentionally minimal (the stdlib). History scans use `git`.
+  Rewrites require `git-filter-repo`, and the optional cache nudge uses `gh`.
 - Dev dependencies are pinned via `uv.lock`; keep them current with
   dependency updates through the standard review process.

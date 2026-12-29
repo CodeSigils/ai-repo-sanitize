@@ -59,7 +59,12 @@ class StripAttributionTests(unittest.TestCase):
         self.assertEqual(strip_attribution(message), b"chore: bump pin\n")
 
     def test_empty_result_is_empty_bytes(self) -> None:
-        self.assertEqual(strip_attribution(b"\n"), b"")
+        message = b"Co-authored-by: Claude <noreply@anthropic.com>\n"
+        self.assertEqual(strip_attribution(message), b"")
+
+    def test_unmatched_bytes_survive(self) -> None:
+        for message in (b"", b"\n", b"no LF", b"\xff\r\n\r\n", b"end\n \t\n"):
+            self.assertEqual(strip_attribution(message), message)
 
     def test_agent_name_inside_trailer_still_matches(self) -> None:
         message = (

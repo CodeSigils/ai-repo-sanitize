@@ -1,6 +1,6 @@
 [project]
 name = "ai-repo-sanitize"
-version = "0.1.0"
+version = "0.2.0"
 description = "Safely strip AI attribution trailers from git history: preview, rewrite, verify, publish; CI check mode; hook templates."
 readme = "README.md"
 requires-python = ">=3.10"

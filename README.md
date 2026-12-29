@@ -1,6 +1,6 @@
 # ai-repo-sanitize
 
-> Last reviewed: 2026-11-22
+> Last reviewed: 2026-12-29
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/CodeSigils/ai-repo-sanitize/actions/workflows/ci.yml/badge.svg)](https://github.com/CodeSigils/ai-repo-sanitize/actions/workflows/ci.yml)
@@ -24,8 +24,8 @@ A live blog post documented what happens when an AI agent signs your commits:
 GitHub's contributors widget listed the agent beside the author, and the commit
 history carried a `Co-authored-by:` trailer plus an "Ultraworked with ..."
 branding line. This tool is the supported, repeatable remedy for that incident:
-it makes backup, preview, message-only rewrite, tree verification, and an
-explicit force-with-lease push decision part of one checked process.
+it combines preview, backup, signature checks, message and tree verification, and an
+explicit force-with-lease push decision in one process.
 
 - Article: [When an AI Agent Signs Your Commits](https://codesigils.github.io/AI/Agent-Work/when-an-ai-signs-your-commits/#a-safer-recovery-process)
 - The removal pattern this tool applies is the single source of truth in
@@ -64,9 +64,9 @@ workflows but intentionally remains outside the local workflow-to-script map.
 
 | Command | What it does | Safe by default |
 | --- | --- | --- |
-| `check` | Scans every commit reachable from all local and fetched refs for AI attribution trailers; exit code 0 = clean, 1 = found | Read-only |
+| `check` | Scans reachable history or one proposed message with `--message-file` | Read-only |
 | `preview` | Lists matching commits reachable from all local and fetched refs | Read-only |
-| `rewrite` | Rewrites messages only (filter-repo), verifies the tree is unchanged, then optionally pushes | Requires `--push` to touch the remote |
+| `rewrite` | Filters matching commit messages and verifies history before optional publication | Blocks signature loss by default. Requires `--push` to publish |
 
 What gets removed (see [`src/ai_repo_sanitize/patterns.py`](src/ai_repo_sanitize/patterns.py) — the single source
 of truth):
@@ -86,13 +86,13 @@ Requirements: `git`, Python 3.10 or newer, and
 with this command:
 
 ```bash
-uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.1.0 \
+uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.2.0 \
   ai-repo-sanitize check --path .
 ```
 
 `uvx` downloads the named GitHub revision (a release tag in this example),
 runs `ai-repo-sanitize` in a temporary isolated environment, then leaves no
-persistent tool installation. Replace `@v0.1.0` with a later released tag or a
+persistent tool installation. Replace `@v0.2.0` with a later released tag or a
 full 40-character commit SHA; do not track `master` in automation.
 
 ## Run from source
@@ -112,7 +112,9 @@ environment.
 
 ## Quickstart
 
-See the [Documentation index](docs/README.md) for a Diátaxis map of all docs.
+The signature guard, per-commit verifier and message-file check described
+below require v0.2.0 or later. Do not rely on v0.1.0 for these protections.
+See the [Documentation index](docs/README.md) for a map of all docs.
 
 ```bash
 ai-repo-sanitize check --path .        # exit 1 if attribution is found
@@ -120,14 +122,31 @@ ai-repo-sanitize preview --path .      # list matching commits, subject only
 ai-repo-sanitize check --path . --format json  # structured read-only result
 ai-repo-sanitize preview --path . --format json
 ai-repo-sanitize rewrite --path . \
-  --remote-url your-owner/your-repo --backup-dir /tmp/copy \
+  --remote-url https://github.com/your-owner/your-repo.git --backup-dir /tmp/copy \
   --branch master                       # rewrite messages, push nothing
 ai-repo-sanitize rewrite --path . --remote-url ... --backup-dir ... --push
 ```
 
-`rewrite` is the only mode that changes history: it rewrites commit messages
-in place, verifies the resulting tree is byte-identical to the original, and
-touches the remote only when you pass `--push` (via `--force-with-lease`).
+`rewrite` changes the local clone in place. Start from a full disposable
+clone and keep an independent backup. Run the commands above as alternatives.
+A clean scan skips filtering, backup, push and cache changes. Preview lists
+attribution matches only. Rewriting can change descendant IDs and affect
+signed objects elsewhere in the clone, including on other refs.
+
+**Signature policy.** When there is a match, the tool checks for signed
+commits, embedded merge tags and signed annotated tags across local and
+fetched refs. It stops before backup or filtering unless the owner explicitly
+accepts signature loss with `--allow-signature-loss`. This option permits
+signature removal. It never re-signs objects or authorizes a push. If signatures
+must remain valid, stop and arrange a separate owner-controlled repair.
+See the [Doom incident and regression evidence](reports/doom-config-sanitizer-check.md).
+
+**Message policy.** Unmatched messages retain their original bytes, including
+line endings, missing final newlines, encoding and embedded hashes. The tool
+checks every reachable commit's tree, ordered ancestry and expected message
+digest before publication. A discrepancy stops publication and can leave
+the disposable clone changed. Other extended commit headers can still be lost.
+
 `--backup-dir` names a mirror clone the tool creates for you, so its path must
 not already exist. It also stores the local ref snapshot under
 `refs/sanitize-backup/` (for example, `refs/heads/topic` is saved as
@@ -140,8 +159,7 @@ URLs must match the backup source. The push uses that backed-up tip as its
 explicit lease; automatic tag following and submodule pushes are disabled.
 Equivalent URL spellings may be rejected. The tool does not
 currently provide an automated restore command; recovery from the mirror backup
-is a manual operator action. Run `check` and `preview` first to see exactly
-what would change.
+is a manual operator action. Use a full clone for `check` and `preview`.
 
 Rewrite uses filter-repo's partial mode with a captured list of refs. Reflogs
 and old objects can retain original messages, and the tool does not run
@@ -183,23 +201,25 @@ isolated environment without installing anything:
 ```yaml
 steps:
   - uses: actions/checkout@<full-sha>            # the repository being checked
+    with:
+      fetch-depth: 0
   - uses: astral-sh/setup-uv@<full-sha>          # official uv installer; pin at v10
     with:
       version: "0.11.7"
   - name: Fail on AI attribution trailers
-    run: uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.1.0 ai-repo-sanitize check --path .
+    run: uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.2.0 ai-repo-sanitize check --path .
 ```
 
 Pin both actions to the reviewed commits — this repository uses full-SHA pins
 with a `# vX.Y.Z` comment, as in [ci.yml](.github/workflows/ci.yml) — and pin
-the tool instead of tracking `master`: `@v0.1.0` is a released tag, and a full
+the tool instead of tracking `master`: `@v0.2.0` is a released tag, and a full
 40-character SHA works too. The exit code is the contract: `check` returns 0 on
 clean history and 1 when attribution is found, so the bare step gates the job.
 Add `--format json` in a later step if you want machine-readable evidence for a
 report. For a persistent source install instead of the ephemeral `uvx` run:
 
 ```bash
-uv tool install git+https://github.com/CodeSigils/ai-repo-sanitize@v0.1.0
+uv tool install git+https://github.com/CodeSigils/ai-repo-sanitize@v0.2.0
 export PATH="$PATH:$(uv tool dir --bin)"
 ai-repo-sanitize check --path .
 ```
@@ -210,6 +230,25 @@ runners against disposable clean and attributed repositories, so the documented
 shape is verified with every push, not just documented.
 
 ## Hooks
+
+### Prevent attribution in another repository
+
+With a reviewed build containing `check --message-file` on your PATH, add
+the following to the repository's executable `commit-msg` hook. For an
+existing hook, put the check before its final exit and keep its other rules.
+
+```sh
+#!/bin/sh
+ai-repo-sanitize check --message-file "$1" || exit 1
+```
+
+This text-only check reads the proposed message directly and applies no
+project-specific subject or body requirements. Pair it with the full-history
+[downstream CI check](#use-in-downstream-ci) on pull requests and protected
+branch pushes, without path filters. Require the check before merging to
+block a failing PR. A push check alone reports a violation after it lands.
+
+### Contributing to this repository
 
 This repository keeps its git hooks in `.githooks/`. They are opt-in,
 per-clone, and belong to this repo's contributor tooling: `pip install` does
@@ -230,7 +269,8 @@ git config core.hooksPath .githooks
   it carries an AI-attribution trailer, or when an implementation,
   configuration, or workflow subject (`feat:`, `fix:`, `ci:`, ...) lacks a
   non-empty `what:` or `why:` paragraph. CI rechecks every newly introduced
-  commit, so the hook is a fast first line of defence, not the only control.
+  commit. If a branch push has no available previous tip, CI scans the
+  new tip's full ancestry for attribution and skips historical body rules.
 
 Both hooks call `uv run`, so [uv](https://docs.astral.sh/uv/) must be on your
 `PATH`; if it is missing, the hook fails and the commit is blocked. Because
@@ -278,7 +318,7 @@ number. PR checks require GitHub access; the readiness check supports
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Clean: no attribution found (`check`), or the rewrite verified and published |
+| `0` | Clean: no attribution found (`check`), or successful preview, rewrite or no-op |
 | `1` | Attribution found, a safety gate stopped the run, or an operation failed |
 | `2` | Usage error (unknown subcommand or bad flags — argparse's default) |
 
@@ -290,7 +330,8 @@ number. PR checks require GitHub access; the readiness check supports
 src/ai_repo_sanitize/
   patterns.py    the one attribution pattern set — the contract of this tool
   git_utils.py   thin shell-free wrappers around git subprocesses
-  verify.py      the two invariants: same tree, no attribution remains
+  history.py     signed-object preflight and per-commit verification
+  verify.py      target tree and residual attribution checks
   rewrite.py     git-filter-repo wrapper; callback generated from patterns.py
   publish.py     re-add origin, fetch, --force-with-lease push
   platform.py    token-aware GitHub contributors snapshot + opt-in cache nudge

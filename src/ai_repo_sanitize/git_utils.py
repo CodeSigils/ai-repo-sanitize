@@ -11,6 +11,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from .patterns import GIT_GREP_PATTERN
@@ -66,7 +67,9 @@ def current_tree(work: Path, branch: str) -> str:
     return result.stdout.strip()
 
 
-def _checked_commit_ids(work: Path) -> bytes:
+def _checked_commit_ids(
+    work: Path, *, inspect: Callable[[bytes, bytes], None] | None = None
+) -> bytes:
     replacements = git_bytes(
         work, "--no-replace-objects", "for-each-ref", "--format=%(refname)", "refs/replace/",
         check=False,
@@ -105,6 +108,7 @@ def _checked_commit_ids(work: Path) -> bytes:
                     raise GitError("invalid git cat-file commit size") from exc
                 if size < 0:
                     raise GitError("invalid git cat-file commit size")
+                raw = bytearray() if inspect is not None else None
                 while size:
                     data = process.stdout.read(min(size, 32768))
                     if not data:
@@ -114,7 +118,11 @@ def _checked_commit_ids(work: Path) -> bytes:
                         raise GitError(
                             f"commit {commit_id} contains NUL bytes; refusing incomplete scan"
                         )
+                    if raw is not None:
+                        raw.extend(data)
                     size -= len(data)
+                if inspect is not None and raw is not None:
+                    inspect(commit, bytes(raw))
                 if process.stdout.read(1) != b"\n":
                     raise GitError("invalid git cat-file separator")
             if process.wait() != 0:
@@ -136,7 +144,7 @@ def _snapshot_log(work: Path, ids: bytes, *args: str) -> subprocess.CompletedPro
     return subprocess.run(
         [
             executable, "--no-replace-objects", "-C", str(work), "log",
-            "--no-walk=unsorted", "--stdin", *args,
+            "--no-walk=unsorted", "--encoding=none", "--stdin", *args,
         ],
         input=ids,
         check=False,

@@ -5,7 +5,7 @@
 > check is advisory: it warns when code changes have no accompanying Markdown
 > change, but maintainers decide which documentation needs revision.
 >
-> Last reviewed: 2026-11-22 (owner: @CodeSigils)
+> Last reviewed: 2026-12-29 (owner: @CodeSigils)
 
 ## How to read this roadmap
 
@@ -113,11 +113,13 @@ Completed for v0.4 (2026-10-09 – 2026-10-11):
   range in the `quality` CI job. It rejects AI-attribution trailers and
   requires a non-empty `what:` / `why:` rationale for implementation,
   configuration, and workflow prefixes. Dependabot may omit labels but is
-  never exempt from attribution detection. Fixes: the push path uses the head
-  commit author (2026-10-20), while the pull-request path uses the PR author
-  rather than the workflow trigger actor (2026-11-06); bot branch updates
-  therefore preserve the intended generated-message exemption without
-  weakening attribution detection.
+  never exempt from attribution detection. As of 2026-12-29 the author
+  exemption applies per commit. Missing push bases trigger a reachable
+  attribution scan. Downstream hooks can use `check --message-file`.
+- **Signed history and unmatched messages** — the
+  [Doom report](reports/doom-config-sanitizer-check.md) motivated explicit
+  consent for signature loss, clean no-ops and per-commit tree, ancestry
+  and message verification. Automatic re-signing remains outside scope.
 - **Live pre-merge readiness gate** — `scripts/check-pr-readiness.py` and the
   manual `pr readiness` workflow inspect one PR immediately before a requested
   merge. They are read-only and fail for stale merge conditions; approval is
@@ -159,7 +161,7 @@ Verification: the downstream-check workflow runs the
 documented one-step command on every push and fails if the exit-code contract
 breaks.
 
-## Next (queued 2026-10-09)
+## Completed governance work
 
 - **Workflow-script navigation contract** — completed 2026-11-07:
   `docs/reference/ci-workflow-map.md` records each checked-in Python script
@@ -167,13 +169,6 @@ breaks.
   parity. Workflow YAML remains authoritative for orchestration; the map is a
   discoverability layer for maintainers and graph-navigation tools.
 
-- **Behavior-completeness contract** — replace the aspirational claim that every
-  code path has a test with a reviewed, machine-checked inventory of public
-  command scenarios and rewrite safety invariants. First define stable scenario
-  IDs for `check`, `preview`, and `rewrite`, map each to an observable test,
-  and add a CI checker that fails when a required scenario loses its mapping.
-  Do not adopt a blanket line-coverage target: a percentage cannot prove the
-  backup, unchanged-tree, residual-scan, or explicit-push guarantees.
 - **Branch ruleset baseline** — completed 2026-11-06: `protect-master`
   requires a pull request, an up-to-date branch, `actionlint`, `quality`, all
   five `python-compat` checks, and `Exercise one-step downstream check`;
@@ -182,6 +177,16 @@ breaks.
   advanced-setup check names are not required status checks. Approval remains
   optional for the sole-maintainer policy; revisit it only if a second
   maintainer becomes available.
+
+## Next (queued 2026-10-09)
+
+- **Behavior-completeness contract** — replace the aspirational claim that every
+  code path has a test with a reviewed, machine-checked inventory of public
+  command scenarios and rewrite safety invariants. First define stable scenario
+  IDs for `check`, `preview`, and `rewrite`, map each to an observable test,
+  and add a CI checker that fails when a required scenario loses its mapping.
+  Do not adopt a blanket line-coverage target: a percentage cannot prove the
+  backup, unchanged-tree, residual-scan, or explicit-push guarantees.
 - **PR-hygiene expansion review** — after 30 days of scheduled evidence,
   decide whether stale remote branches add actionable signal. Do not add a
   write scope, comments, or auto-merge unless the recorded failures show that
