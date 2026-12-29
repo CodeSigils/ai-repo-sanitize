@@ -1056,6 +1056,10 @@ class EndToEndRewriteTest(unittest.TestCase):
         original = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
         ).stdout.strip()
+        _git(self.work, "switch", "-c", "local-only")
+        _git(self.work, "commit", "--allow-empty", "-m", "local child")
+        local_tip = self._raw("rev-parse", "HEAD")
+        _git(self.work, "switch", "master")
         real_git = shutil.which("git")
         self.assertIsNotNone(real_git)
         fake = self.root / "fake-ambiguous-push"
@@ -1075,8 +1079,10 @@ class EndToEndRewriteTest(unittest.TestCase):
             "TEST_GIT": str(real_git), "TEST_PUSH_LOG": str(log),
         })
         backup = self.root / "backup-ambiguous-push.git"
+        installed = os.environ.get("SANITIZE_TEST_CLI")
+        command = [installed] if installed else [sys.executable, "-m", "ai_repo_sanitize.cli"]
         result = subprocess.run(
-            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+            [*command, "rewrite", "--path", str(self.work),
              "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
              "--push"], env=environment, capture_output=True, text=True, check=False,
         )
@@ -1092,6 +1098,22 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertEqual(state["expected_remote"], original)
         self.assertNotEqual(remote, original)
         self.assertEqual(remote, state["verified_tip"])
+
+        fresh = self.root / "fresh"
+        _git(self.root, "clone", str(self.bare), str(fresh))
+        subprocess.run([*command, "check", "--path", str(fresh)], check=True, capture_output=True)
+        _git(backup, "fsck", "--full", "--no-reflogs")
+        restored = self.root / "restored.git"
+        _git(self.root, "init", "--bare", "--initial-branch", "master", str(restored))
+        _git(restored, "fetch", "--no-tags", str(backup),
+             "refs/sanitize-backup/heads/*:refs/heads/*")
+        self.assertEqual(subprocess.check_output(
+            ["git", "rev-parse", "local-only"], cwd=restored
+        ), local_tip)
+        self.assertEqual(subprocess.check_output(
+            ["git", "rev-parse", "master"], cwd=restored, text=True
+        ).strip(), original)
+        _git(restored, "fsck", "--full")
 
     def test_post_push_marker_failure_preserves_publish_started(self) -> None:
         import json
