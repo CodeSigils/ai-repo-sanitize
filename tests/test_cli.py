@@ -22,6 +22,7 @@ def _git(cwd: Path, *args: str) -> None:
 def _repo_with_attributed_side_ref(root: Path) -> Path:
     work = root / "work"
     _git(root, "init", "--initial-branch", "main", str(work))
+    _git(work, "config", "commit.gpgsign", "false")
     _git(work, "config", "user.name", "Tester")
     _git(work, "config", "user.email", "t@example.com")
     _git(work, "commit", "--allow-empty", "-m", "docs: main history")
@@ -42,6 +43,7 @@ def _repo_with_attributed_side_ref(root: Path) -> Path:
 def _repo_with_near_match(root: Path) -> Path:
     work = root / "work"
     _git(root, "init", "--initial-branch", "main", str(work))
+    _git(work, "config", "commit.gpgsign", "false")
     _git(work, "config", "user.name", "Tester")
     _git(work, "config", "user.email", "t@example.com")
     _git(work, "commit", "--allow-empty", "-m", "docs: main history")
@@ -55,6 +57,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(ns.command, "rewrite")
         self.assertEqual(ns.branch, "master")
         self.assertFalse(ns.push)
+        self.assertFalse(ns.allow_signature_loss)
+
+    def test_signature_loss_flag_cannot_be_abbreviated(self) -> None:
+        with self.assertRaises(SystemExit):
+            cli.build_parser().parse_args(["rewrite", "--allow-sign"])
 
     def test_rewrite_flags_parse(self) -> None:
         ns = cli.build_parser().parse_args(
@@ -75,10 +82,27 @@ class ParserTests(unittest.TestCase):
 
 
 class ExitCodeTests(unittest.TestCase):
+    def test_message_file_checks_raw_bytes_without_a_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "COMMIT_EDITMSG"
+            args = ["check", "--message-file", str(file)]
+            self.assertEqual(cli.main(args), 1)
+            for message, code in (
+                (b"fix: caf\xe9\n\nCo-authored-by: Pat <pat@example.com>", 0),
+                (b"msg\n\nUltraworked with Sisyphus", 1),
+                (b"msg\xff\nCo-authored-by: Sisyphus <bot@example.com>", 1),
+                (b"msg\x00truncated", 1),
+            ):
+                file.write_bytes(message)
+                self.assertEqual(cli.main(args), code)
+            for option in (["--path", "."], ["--format", "json"]):
+                with self.assertRaises(SystemExit):
+                    cli.main(args + option)
+
     def test_failed_backup_clone_reports_git_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            work = _repo_with_near_match(root)
+            work = _repo_with_attributed_side_ref(root)
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
                 result = cli.main([

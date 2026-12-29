@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ai_repo_sanitize import git_utils, pipeline
+from ai_repo_sanitize import cli, git_utils, pipeline, rewrite
 from ai_repo_sanitize.pipeline import RewritePlan
 
 
@@ -43,6 +43,11 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.bare = self.root / "remote.git"
         _git(self.root, "init", "--bare", "--initial-branch", "master", str(self.bare))
         self.work = self.root / "work"
+        isolated = mock.patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"
+        })
+        isolated.start()
+        self.addCleanup(isolated.stop)
         _git(self.root, "clone", str(self.bare), str(self.work))
         _git(self.work, "config", "user.name", "Tester")
         _git(self.work, "config", "user.email", "t@example.com")
@@ -73,6 +78,112 @@ class EndToEndRewriteTest(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
+
+    def _signing_key(self) -> None:
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("ssh-keygen unavailable")
+        key = self.root / "ephemeral"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        _git(self.work, "config", "gpg.format", "ssh")
+        _git(self.work, "config", "user.signingkey", str(key))
+
+    def _raw(self, *args: str) -> bytes:
+        return subprocess.check_output(["git", *args], cwd=self.work)
+
+    def test_signature_loss_requires_explicit_approval_even_for_clean_side_branch(self) -> None:
+        self._signing_key()
+        _git(self.work, "checkout", "-b", "side")
+        _git(self.work, "commit", "-S", "--allow-empty", "-m", "signed human message")
+        _git(self.work, "checkout", "master")
+        before = self._raw("show-ref")
+        self.assertIn(b"gpgsig ", self._raw("cat-file", "commit", "side"))
+        backup = self.root / "backup.git"
+        with self.assertRaisesRegex(git_utils.GitError, "--allow-signature-loss"):
+            plan = RewritePlan(self.work, "master", str(self.bare), backup, push=True)
+            pipeline.run_rewrite(plan)
+        with self.assertRaisesRegex(git_utils.GitError, "1 signed commit"):
+            rewrite.rewrite_messages(self.work)
+        self.assertFalse(backup.exists())
+        self.assertEqual(self._raw("show-ref"), before)
+        args = ["rewrite", "--path", str(self.work), "--allow-signature-loss"]
+        self.assertEqual(cli.main(args), 0)
+        self.assertNotIn(b"gpgsig ", self._raw("cat-file", "commit", "side"))
+        self.assertTrue(pipeline.run_check(self.work).clean)
+
+    def test_merge_and_shared_ancestors_preserve_unmatched_messages(self) -> None:
+        _git(self.work, "checkout", "-b", "side", "HEAD~1")
+        _git(self.work, "commit", "--allow-empty", "-m", "human side branch")
+        _git(self.work, "checkout", "master")
+        _git(self.work, "merge", "--no-ff", "-m", "human merge", "side")
+        before = self._raw("cat-file", "commit", "HEAD").partition(b"\n\n")[2]
+        pipeline.run_rewrite(RewritePlan(self.work, "master"))
+        self.assertEqual(self._raw("rev-parse", "HEAD^2"), self._raw("rev-parse", "side"))
+        self.assertEqual(self._raw("cat-file", "commit", "HEAD").partition(b"\n\n")[2], before)
+
+    def test_signed_tag_alone_blocks_rewrite(self) -> None:
+        self._signing_key()
+        _git(self.work, "tag", "-s", "release", "-m", "release")
+        before = self._raw("show-ref")
+        with self.assertRaisesRegex(git_utils.GitError, "1 signed tag"):
+            pipeline.run_rewrite(RewritePlan(self.work, "master"))
+        self.assertEqual(self._raw("show-ref"), before)
+
+    def test_clean_signed_history_skips_backup_filter_and_push(self) -> None:
+        pipeline.run_rewrite(RewritePlan(self.work, "master"))
+        self._signing_key()
+        _git(self.work, "commit", "-S", "--allow-empty", "-m", "signed")
+        before = self._raw("show-ref")
+        backup = self.root / "clean-backup.git"
+        with mock.patch.object(rewrite, "_apply") as filtering:
+            report = pipeline.run_rewrite(RewritePlan(
+                self.work, "master", str(self.bare), backup, push=True
+            ))
+        self.assertTrue(report.skipped)
+        self.assertFalse(report.pushed)
+        filtering.assert_not_called()
+        self.assertFalse(backup.exists())
+        self.assertEqual(self._raw("show-ref"), before)
+
+    def test_unmatched_raw_messages_survive_reparenting(self) -> None:
+        root = self._raw("rev-parse", "HEAD~1").strip()
+        messages = [b"no final newline", b"ref " + root + b"\n\n", b"caf\xe9\r\n \r\n", b"\n"]
+        for message in messages:
+            header = self._raw("cat-file", "commit", "HEAD").partition(b"\n\n")[0]
+            lines = [line for line in header.split(b"\n")
+                     if not line.startswith((b"parent ", b"encoding "))]
+            lines.insert(1, b"parent " + self._raw("rev-parse", "HEAD").strip())
+            if b"\xe9" in message:
+                lines.append(b"encoding ISO-8859-1")
+            oid = subprocess.check_output(
+                ["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.work,
+                input=b"\n".join(lines) + b"\n\n" + message,
+            ).strip()
+            _git(self.work, "update-ref", "HEAD", oid.decode())
+        _git(self.work, "tag", "-a", "note", "-m", "Generated with example")
+        pipeline.run_rewrite(RewritePlan(self.work, "master"))
+        for depth, expected in enumerate(reversed(messages)):
+            raw = self._raw("cat-file", "commit", f"HEAD~{depth}")
+            self.assertEqual(raw.partition(b"\n\n")[2], expected)
+        self.assertIn(b"Generated with example", self._raw("cat-file", "tag", "note"))
+
+    def test_unexpected_message_change_blocks_publication(self) -> None:
+        original = rewrite._apply
+        remote = subprocess.check_output(["git", "rev-parse", "master"], cwd=self.bare)
+
+        def tamper(work: Path, refs: dict[str, tuple[str, str]]) -> None:
+            original(work, refs)
+            _git(work, "commit", "--amend", "-m", "unexpected change")
+            _git(work, "update-ref", "refs/remotes/origin/master", "HEAD")
+
+        with (
+            mock.patch.object(rewrite, "_apply", side_effect=tamper),
+            self.assertRaisesRegex(git_utils.GitError, "unexpected message change"),
+        ):
+            pipeline.run_rewrite(RewritePlan(
+                self.work, "master", str(self.bare), self.root / "backup.git", push=True
+            ))
+        self.assertEqual(subprocess.check_output(["git", "rev-parse", "master"], cwd=self.bare),
+                         remote)
 
     def test_full_sequence(self) -> None:
         # check: exactly the agent commit is flagged, nothing else.

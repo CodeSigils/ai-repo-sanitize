@@ -74,9 +74,10 @@ def strip_attribution(message: bytes) -> bytes:
 
     Line-based (not substring-based): a multi-line message keeps its subject
     and body intact, only matching lines are dropped, and any blank lines
-    left dangling at the end are removed. The result always ends with exactly
-    one newline when non-empty.
+    left dangling at the end are removed. Unmatched messages are returned byte-for-byte.
     """
+    if not has_attribution(message):
+        return message
     kept = [line for line in message.split(b"\n") if not ATTRIBUTION_RE.search(line)]
     while kept and not kept[-1].strip():
         kept.pop()

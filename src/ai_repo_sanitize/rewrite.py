@@ -1,4 +1,4 @@
-"""The rewrite pass: ``git filter-repo`` with a generated ``--message-callback``.
+"""The rewrite pass: ``git filter-repo`` with a generated ``--commit-callback``.
 
 Filter-repo is the tool Git itself recommends over ``filter-branch``; we wrap
 it rather than reimplement history rewriting. The callback body is derived
@@ -12,20 +12,22 @@ import os
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
+from . import history
 from .git_utils import GitError, git_bytes
 from .patterns import ATTRIBUTION_RE
 
 __all__ = ["callback_source", "rewrite_messages"]
 
-#: Function body embedded by filter-repo (it wraps the code as a function of
-#: ``message`` that must return the new message). Shape verified against
-#: git-filter-repo 2.47: a multi-line body (import + list comprehension +
-#: trailing-blank trim + return) is supported.
+# The backend runs this self-contained cleaner inside a commit callback.
+# A global message callback would also edit annotated tag messages.
 _CALLBACK_TEMPLATE = """\
 import re
 _PATTERN = re.compile({pattern!r})
+if not any(_PATTERN.search(line) for line in message.split(b"\\n")):
+    return message
 kept = [line for line in message.split(b"\\n") if not _PATTERN.search(line)]
 while kept and not kept[-1].strip():
     kept.pop()
@@ -34,7 +36,7 @@ return b"\\n".join(kept) + (b"\\n" if kept else b"")
 
 
 def callback_source() -> str:
-    """Return the self-contained Python body for ``--message-callback``."""
+    """Return the message cleaner nested inside the commit-only callback."""
     return _CALLBACK_TEMPLATE.format(pattern=ATTRIBUTION_RE.pattern)
 
 
@@ -111,15 +113,17 @@ def _unexpected_ref_changes(
 
 
 def rewrite_messages(
-    work: Path, *, expected_refs: dict[str, tuple[str, str]] | None = None
-) -> subprocess.CompletedProcess[str]:
+    work: Path,
+    *,
+    expected_refs: dict[str, tuple[str, str]] | None = None,
+    allow_signature_loss: bool = False,
+) -> subprocess.CompletedProcess[str] | None:
     """Rewrite commit messages in the clone at *work* (no push happens here).
 
-    ``--force`` is required because filter-repo refuses to run outside a
-    fresh clone; the clone is fresh by construction, so the flag only guards
-    against the check being fooled by a reused directory.
+    Use a disposable clone. The backend uses ``--force`` to skip its own
+    freshness heuristic. This lower-level API does not create backups.
+    Returns None without invoking the backend when nothing matches.
     """
-    executable = _find_filter_repo()
     before = _ref_fingerprint(work)
     if expected_refs is not None and before != expected_refs:
         raise GitError("local refs changed after backup; refusing rewrite")
@@ -128,9 +132,34 @@ def rewrite_messages(
         raise GitError("no refs to rewrite")
     if any(ref.startswith("refs/replace/") for ref in refs):
         raise GitError("replacement refs are present; refusing rewrite")
+    snapshot = history.capture(work, before, clean=True)
+    if not snapshot.matches:
+        return None
+    snapshot.require_consent(allow_signature_loss)
+    result = _apply(work, before)
+    snapshot.verify(history.capture(work, _ref_fingerprint(work), clean=False))
+    return result
+
+
+def _apply(work: Path, before: dict[str, tuple[str, str]]) -> subprocess.CompletedProcess[str]:
+    refs = list(before)
+    executable = _find_filter_repo()
+    if _ref_fingerprint(work) != before:
+        raise GitError("local refs changed during preflight; refusing rewrite")
+    callback = "def clean(message):\n" + textwrap.indent(callback_source(), "    ")
+    callback += "\ncommit.message = clean(commit.message)"
     result = subprocess.run(
-        [executable, "--force", "--replace-refs", "update-no-add",
-         f"--message-callback={callback_source()}", "--refs", *refs],
+        [
+            executable,
+            "--force",
+            "--replace-refs",
+            "update-no-add",
+            "--preserve-commit-hashes",
+            "--preserve-commit-encoding",
+            f"--commit-callback={callback}",
+            "--refs",
+            *refs,
+        ],
         cwd=work,
         env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
         check=False,
