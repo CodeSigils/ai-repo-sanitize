@@ -129,12 +129,19 @@ final merge decision.
 
 ### Post-merge cleanup
 
-After a requested PR is merged:
+After a requested merge, apply the steps covered by the delivery request.
+For inspection alone, compare advertised tips with local refs without fetching,
+pruning or deleting anything. Report any limits on freshness.
 
 1. Synchronize local `master` with `origin/master` and confirm the merged commit is present.
-2. Delete the merged local feature branch only when it is fully merged (`git branch -d <branch>`); do not force-delete unmerged work.
+2. Check the current topic tip against the updated default and all worktrees.
+   Use `git branch -d <branch>` only for fully merged, inactive branches.
+   Preserve newer commits and any ambiguous, recovery or backup branches.
 3. Delete the remote feature branch when repository policy allows and the branch is no longer needed.
-4. Run `git fetch --prune` / `git remote prune origin` to remove stale remote-tracking refs.
+4. Inspect the remote's fetch refspecs and effective tag pruning settings.
+   Preview with `git remote prune --dry-run origin`. Prune only approved
+   stale remote-tracking refs. If tags, local branches or unexpected refs
+   could be removed, preserve them and report the discrepancy.
 5. Report the final `git branch -vv --all` and `git status --short --branch` state.
 
 ### Weekly URL re-check

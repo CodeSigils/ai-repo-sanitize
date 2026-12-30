@@ -533,6 +533,15 @@ contract changes.
     and real GitHub/default-branch races remain unverified.
 
 
+### Pruning during cleanup
+
+[Fetch pruning](https://git-scm.com/docs/git-fetch) follows mapped
+destinations. With a tag refspec in a disposable repository,
+[remote prune in dry-run mode](https://git-scm.com/docs/git-remote)
+listed a local recovery tag and a stale tracking ref. Actual pruning
+removed both. Keep preview and scope checks in the [cleanup procedure](MAINTENANCE.md#post-merge-cleanup).
+Recheck on refspec, pruning or delivery policy changes.
+
 ### Verification method lesson (Go-migration experiment, 2026-12-18/19)
 
 - **Observation:** The Go migration attempt did not justify a Go rewrite, but it surfaced real safety/contract gaps (recovery-marker handling, CAS/uncertainty boundaries, ref-drift windows, interruption handling) and produced a clear keep-Python decision.
