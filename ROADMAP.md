@@ -249,6 +249,23 @@ automatically.
   interrupted cases restored original branch and tag IDs in a separate
   repository. The installed-wheel gate repeats these cases on POSIX.
 
+### Publication and downstream adoption
+
+[Release v0.3.1](https://github.com/CodeSigils/ai-repo-sanitize/releases/tag/v0.3.1)
+shipped on 2026-12-30 from `4bf21f0cdaa27b9b3f2d49f9ecd168fb320480d7`
+after [PR #43](https://github.com/CodeSigils/ai-repo-sanitize/pull/43).
+Both downloaded archives matched GitHub's published checksums. The local
+build had different archive bytes, but all 64 source files and 16 wheel
+entries matched after extraction. The downloaded wheel passed 19 tests
+and 13 subtests. The tagged `uvx` example returned 0 for clean history
+and 1 for the seeded credit, with the expected JSON evidence.
+
+[Doom PR #4](https://github.com/CodeSigils/doom-config/pull/4) pinned the
+same commit for the message hook and CI. Installed metadata confirmed
+the revision. The hook accepted human credit and rejected both branding
+and the earlier incident fixture. [Post-merge CI](https://github.com/CodeSigils/doom-config/actions/runs/52717496283)
+passed. Both integrations are read-only. No history was rewritten.
+
 ## Next audit and release checks
 
 For each patch, run the [release checks](MAINTENANCE.md#releasing) from a
