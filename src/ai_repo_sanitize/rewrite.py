@@ -125,7 +125,6 @@ def rewrite_messages(
     freshness heuristic. This lower-level API does not create backups.
     Returns None without invoking the backend when nothing matches.
     """
-    safety.require_git_repo(work)
     safety.require_rewrite_ready(work)
     before = _ref_fingerprint(work)
     if expected_refs is not None and before != expected_refs:

@@ -189,7 +189,6 @@ def _validate_remote(remote: str) -> None:
 def run_rewrite(plan: RewritePlan) -> RewriteReport:
     """Execute the full guarded sequence; pushes only when ``plan.push``."""
     work = plan.work_dir.resolve()
-    require_git_repo(work)
     require_rewrite_ready(work)
     report = RewriteReport(plan=plan)
     if plan.remote_url:

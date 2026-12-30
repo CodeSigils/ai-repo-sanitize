@@ -98,6 +98,13 @@ def _require_supported_object_format(work: Path) -> None:
 
 
 def require_git_repo(work: Path) -> None:
+    # Git's environment can override -C and silently select another history.
+    for name in (
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+        "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+    ):
+        if name in os.environ:
+            raise PipelineError(f"{name} is set. Run from a clean Git environment")
     result = git_utils.git(work, "rev-parse", "--is-inside-work-tree", check=False)
     if result.returncode != 0 or result.stdout.strip() != "true":
         bare = git_utils.git(work, "rev-parse", "--is-bare-repository", check=False)
@@ -123,7 +130,73 @@ def require_git_repo(work: Path) -> None:
         raise PipelineError("could not determine repository depth")
 
 
+def _require_visible_submodules(root: Path) -> None:
+    # With ignore=all, fast-export can silently omit the gitlink even in a clean clone.
+    for source in ((), ("--file", ".gitmodules")):
+        result = git_utils.git_bytes(
+            root, "config", *source, "--name-only", "--get-regexp",
+            r"^submodule\..*\.ignore$", "^[aA][lL][lL]$", check=False,
+        )
+        if result.returncode == 0:
+            raise PipelineError("cannot rewrite with submodule ignore=all. Use a visible submodule")
+        if result.returncode != 1 or result.stderr:
+            raise PipelineError("cannot verify submodule settings")
+
+
+def _operation_present(work: Path, git_dir: Path, name: str) -> bool:
+    try:
+        (git_dir / name).lstat()
+        return True
+    except FileNotFoundError:
+        if name not in ("CHERRY_PICK_HEAD", "REVERT_HEAD"):
+            return False
+    except OSError as exc:
+        raise PipelineError(f"cannot inspect {name}") from exc
+
+    # Reftable stores these as root refs rather than loose files.
+    ref = git_utils.git(work, "show-ref", "--verify", "--quiet", name, check=False)
+    if ref.returncode not in (0, 1) or ref.stderr:
+        raise PipelineError(f"cannot inspect {name}")
+    return ref.returncode == 0
+
+
+def _require_no_pending_work(work: Path) -> None:
+    """Porcelain can be empty during an operation and omits the stash stack."""
+    paths = git_utils.git_bytes(
+        work, "rev-parse", "--absolute-git-dir", "--show-toplevel", check=False
+    )
+    locations = paths.stdout.splitlines()
+    if paths.returncode or len(locations) != 2 or not all(map(os.path.isabs, locations)):
+        raise PipelineError("cannot determine Git operation paths")
+    git_dir, root = (Path(os.fsdecode(path)) for path in locations)
+    for name, operation in (
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase or am"),
+        ("BISECT_START", "bisect"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        ("sequencer", "cherry-pick or revert sequence"),
+    ):
+        if _operation_present(work, git_dir, name):
+            raise PipelineError(f"unfinished {operation} detected. Rewrite only in a fresh clone")
+
+    _require_visible_submodules(root)
+    # Ask Git so packed refs are covered. A mirror of the tip omits older entries.
+    stash = git_utils.git_bytes(
+        work, "for-each-ref", "--format=%(refname)", "refs/stash", check=False
+    )
+    if stash.returncode or stash.stderr:
+        raise PipelineError("cannot verify stash state")
+    if b"refs/stash" in stash.stdout.splitlines():
+        raise PipelineError("cannot rewrite with a stash. Leave it intact and use a fresh clone")
+
+
 def require_rewrite_ready(work: Path) -> None:
+    if "GIT_INDEX_FILE" in os.environ:
+        raise PipelineError("GIT_INDEX_FILE is set. Rewrite only with the clone's own index")
+    require_git_repo(work)
+    _require_no_pending_work(work)
     head = git_utils.git(work, "symbolic-ref", "-q", "HEAD", check=False)
     if head.returncode != 0:
         raise PipelineError("cannot rewrite with detached HEAD; check out the target branch first")
@@ -151,20 +224,23 @@ def require_rewrite_ready(work: Path) -> None:
         entry[:1].islower() or entry.startswith(b"S ") for entry in index.stdout.split(b"\0")
     ):
         raise PipelineError("cannot verify index with assume-unchanged or skip-worktree entries")
-    status = git_utils.git(
+    status = git_utils.git_bytes(
         work,
+        "--no-optional-locks",
         "status",
         "--porcelain=v1",
         "-z",
         "--untracked-files=normal",
+        "--ignored",
+        "--ignore-submodules=none",
         check=False,
     )
     if status.returncode != 0:
-        detail = (status.stderr or status.stdout).strip()
-        suffix = f": {detail}" if detail else ""
-        raise PipelineError("could not check working tree status" + suffix)
+        raise PipelineError("could not check working tree status")
+    if any(entry.startswith(b"!! ") for entry in status.stdout.split(b"\0")):
+        raise PipelineError("cannot rewrite with ignored files. Keep them in the original clone")
     if status.stdout:
         raise PipelineError(
             "cannot rewrite with staged, unstaged, or untracked changes; "
-            "preserve them outside the work tree first"
+            "check submodule edits too and use a fresh clone"
         )

@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -28,6 +30,11 @@ from ai_repo_sanitize.pipeline import RewritePlan
 
 def _git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+def _cli_command() -> list[str]:
+    installed = os.environ.get("SANITIZE_TEST_CLI")
+    return [installed] if installed else [sys.executable, "-m", "ai_repo_sanitize.cli"]
 
 
 def _filter_repo_available() -> bool:
@@ -42,13 +49,15 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.bare = self.root / "remote.git"
-        _git(self.root, "init", "--bare", "--initial-branch", "master", str(self.bare))
         self.work = self.root / "work"
         isolated = mock.patch.dict(os.environ, {
-            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"
-        })
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "file",
+        }, clear=True)
         isolated.start()
         self.addCleanup(isolated.stop)
+        _git(self.root, "init", "--bare", "--initial-branch", "master", str(self.bare))
         _git(self.root, "clone", str(self.bare), str(self.work))
         _git(self.work, "config", "user.name", "Tester")
         _git(self.work, "config", "user.email", "t@example.com")
@@ -135,6 +144,68 @@ class EndToEndRewriteTest(unittest.TestCase):
             pipeline.run_rewrite(RewritePlan(self.work, "master"))
         self.assertEqual(self._raw("show-ref"), before)
 
+    def test_signed_merge_and_tag_publish_only_leased_branch(self) -> None:
+        self._signing_key()
+        _git(self.work, "switch", "-c", "side", "HEAD^")
+        _git(self.work, "commit", "--allow-empty", "-m", "shared side")
+        _git(self.work, "switch", "master")
+        _git(self.work, "merge", "-S", "--no-ff", "-m", "signed merge", "side")
+        _git(self.work, "tag", "-s", "release", "-m", "preserve tag message")
+        _git(self.work, "push", "origin", "master", "side", "refs/tags/release")
+        _git(self.work, "switch", "-c", "local-only")
+        _git(self.work, "commit", "--allow-empty", "-m", "local child")
+        _git(self.work, "switch", "master")
+
+        def remote_refs() -> dict[bytes, bytes]:
+            lines = subprocess.check_output(["git", "show-ref"], cwd=self.bare).splitlines()
+            return {name: oid for oid, name in (line.split() for line in lines)}
+
+        # Explicit fixture graph, independent of the sanitizer's verification and commit map.
+        graph = {
+            "master^^": (), "master^": ("master^^",), "side": ("master^^",),
+            "master": ("master^", "side"), "local-only": ("master",),
+        }
+        original = {rev: self._raw("cat-file", "commit", rev) for rev in graph}
+        tag = self._raw("cat-file", "tag", "release")
+        self.assertIn(b"gpgsig -----BEGIN SSH SIGNATURE-----", original["master"])
+        self.assertIn(b"-----BEGIN SSH SIGNATURE-----", tag)
+        before = self._local_state()
+        remote = remote_refs()
+        backup = self.root / "backup.git"
+        refused = self._rewrite_cli(backup, "--push")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("1 signed commit(s), 1 signed tag(s)", refused.stderr)
+        self.assertEqual(self._local_state(), before)
+        self.assertEqual(remote_refs(), remote)
+        self.assertFalse(backup.exists())
+
+        # Only the ephemeral fixture signatures may be removed.
+        result = self._rewrite_cli(backup, "--push", "--allow-signature-loss")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self._raw("rev-list", "--all").splitlines()), len(graph))
+        for rev, parents in graph.items():
+            header, _, message = original[rev].partition(b"\n\n")
+            lines = header.splitlines()
+            expected = [lines[0]]
+            expected.extend(b"parent " + self._raw("rev-parse", p).strip() for p in parents)
+            expected.extend(line for line in lines if line.startswith((b"author ", b"committer ")))
+            if rev == "master^^":
+                message = b"feat: first commit\n"
+            self.assertEqual(self._raw("cat-file", "commit", rev),
+                             b"\n".join(expected) + b"\n\n" + message)
+        tip = self._raw("rev-parse", "master").strip()
+        self.assertEqual(
+            self._raw("cat-file", "tag", "release"),
+            b"object " + tip + b"\n" + tag.partition(b"\n")[2].partition(b"-----BEGIN SSH")[0],
+        )
+        self.assertNotEqual(tip, remote[b"refs/heads/master"])
+        self.assertEqual(remote_refs(), {**remote, b"refs/heads/master": tip})
+        fresh = self.root / "fresh"
+        _git(self.root, "clone", str(self.bare), str(fresh))
+        self.assertEqual(self._raw("-C", str(fresh), "rev-parse", "HEAD").strip(), tip)
+        self.assertEqual(self._raw("-C", str(fresh), "cat-file", "tag", "release"), tag)
+        self.assertFalse(pipeline.run_check(fresh).clean)  # Old remote side and tag still match.
+
     def test_clean_signed_history_skips_backup_filter_and_push(self) -> None:
         pipeline.run_rewrite(RewritePlan(self.work, "master"))
         self._signing_key()
@@ -191,6 +262,291 @@ class EndToEndRewriteTest(unittest.TestCase):
             ))
         self.assertEqual(subprocess.check_output(["git", "rev-parse", "master"], cwd=self.bare),
                          remote)
+
+    def _create_side_branch(self) -> None:
+        _git(self.work, "switch", "-c", "side")
+        _git(self.work, "commit", "--allow-empty", "-m", "side")
+        _git(self.work, "switch", "master")
+
+    def _start_merge(self) -> None:
+        _git(self.work, "merge", "--no-ff", "--no-commit", "side")
+        self.assertEqual(self._raw("rev-parse", "MERGE_HEAD"), self._raw("rev-parse", "side"))
+        self.assertTrue((self.work / ".git/MERGE_MSG").read_bytes())
+
+    def _stash_edits(self) -> None:
+        for edit in ("old", "new"):
+            (self.work / "guide.txt").write_text(edit, encoding="utf-8")
+            _git(self.work, "stash", "push", "-m", edit)
+        self.assertEqual(self._stash_contents(), [b"new", b"old"])
+
+    def _stash_contents(self) -> list[bytes]:
+        return [
+            self._raw("show", f"{oid}:guide.txt")
+            for oid in self._raw("stash", "list", "--format=%H").decode().splitlines()
+        ]
+
+    def _local_state(self) -> dict[str, object]:
+        git_dir = self.work / ".git"
+        operations = (
+            "MERGE_*", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_*",
+            "rebase-*/**/*", "sequencer/**/*", "AUTO_MERGE", "REBASE_HEAD",
+        )
+        return {
+            "head": (git_dir / "HEAD").read_bytes(),
+            "refs": self._raw("show-ref"),
+            "operation": {
+                p.relative_to(git_dir): p.read_bytes()
+                for pattern in operations for p in git_dir.glob(pattern) if p.is_file()
+            },
+            "stash": self._raw("stash", "list", "--format=%H %gs"),
+            "contents": self._stash_contents(),
+            "index": (self.work / ".git/index").read_bytes(),
+            "guide": (self.work / "guide.txt").read_bytes(),
+            "status": self._raw("--no-optional-locks", "status", "--porcelain"),
+        }
+
+    def _rewrite_cli(self, backup: Path, *flags: str) -> subprocess.CompletedProcess[str]:
+        command = _cli_command()
+        return subprocess.run(
+            [*command, "rewrite", "--path", str(self.work), "--remote-url", str(self.bare),
+             "--backup-dir", str(backup), *flags],
+            capture_output=True, text=True, check=False,
+        )
+
+    def _assert_refused(self, reason: str, *, via_cli: bool) -> None:
+        before = self._local_state()
+        self.assertEqual(before["status"], b"")
+        self.assertFalse(pipeline.run_check(self.work).clean)
+        self.assertTrue(pipeline.preview_commits(self.work))
+        remote = subprocess.check_output(["git", "show-ref"], cwd=self.bare)
+        backup = self.root / "backup.git"
+        if via_cli:
+            result = self._rewrite_cli(backup, "--push")
+            self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+            self.assertIn(reason, result.stderr)
+        else:
+            with self.assertRaisesRegex(pipeline.PipelineError, reason):
+                rewrite.rewrite_messages(self.work)
+        self.assertEqual(self._local_state(), before)
+        self.assertEqual(subprocess.check_output(["git", "show-ref"], cwd=self.bare), remote)
+        self.assertFalse(list(self.root.glob("backup.git*")))
+        self.assertFalse((self.work / ".git/filter-repo").exists())
+
+    def test_redirected_git_paths_cannot_rewrite_another_clone(self) -> None:
+        other = self.root / "other"
+        _git(self.root, "clone", str(self.bare), str(other))
+        alternate = self.root / "other-index"
+        with mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(alternate)}):
+            _git(self.work, "read-tree", "HEAD")
+        for variable, path in (
+            ("GIT_DIR", other / ".git"),
+            ("GIT_OBJECT_DIRECTORY", other / ".git/objects"),
+            ("GIT_WORK_TREE", other),
+            ("GIT_COMMON_DIR", other / ".git"),
+            ("GIT_INDEX_FILE", alternate),
+        ):
+            with self.subTest(variable=variable):
+                if variable == "GIT_INDEX_FILE":
+                    (self.work / "guide.txt").write_bytes(b"staged draft")
+                    _git(self.work, "add", "guide.txt")
+                    _git(self.work, "restore", "--source=HEAD", "--worktree", "guide.txt")
+                before = self._local_state()
+                other_refs = self._raw("-C", str(other), "show-ref")
+                remote = self._raw("-C", str(self.bare), "show-ref")
+                with mock.patch.dict(os.environ, {variable: str(path)}):
+                    result = self._rewrite_cli(self.root / "backup.git", "--push")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(variable, result.stderr)
+                    self.assertNotIn(str(path), result.stderr)
+                    with self.assertRaisesRegex(pipeline.PipelineError, variable):
+                        rewrite.rewrite_messages(self.work)
+                self.assertEqual(self._local_state(), before)
+                self.assertEqual(self._raw("-C", str(other), "show-ref"), other_refs)
+                self.assertEqual(self._raw("-C", str(self.bare), "show-ref"), remote)
+                self.assertFalse(list(self.root.glob("backup.git*")))
+                for repo in (self.work, other, self.bare):
+                    _git(repo, "fsck", "--full")
+
+    def test_redirected_history_cannot_certify_a_different_repository(self) -> None:
+        other = self.root / "clean"
+        _git(self.root, "init", "--initial-branch", "master", str(other))
+        _git(other, "-c", "user.name=Tester", "-c", "user.email=t@example.com",
+             "commit", "--allow-empty", "-m", "clean")
+        self.assertTrue(pipeline.run_check(other).clean)
+        self.assertFalse(pipeline.run_check(self.work).clean)
+        message = self.root / "message"
+        message.write_bytes(b"docs: keep the file-only hook working\n")
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
+            for command in ("check", "preview"):
+                result = subprocess.run(
+                    [*_cli_command(), command, "--path", str(self.work)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("GIT_DIR", result.stderr)
+            subprocess.run([*_cli_command(), "check", "--message-file", str(message)], check=True)
+
+    def test_cli_refuses_unfinished_merge(self) -> None:
+        self._create_side_branch()
+        self._start_merge()
+        self._assert_refused("unfinished merge", via_cli=True)
+
+    def test_helper_refuses_unfinished_merge(self) -> None:
+        self._create_side_branch()
+        self._start_merge()
+        self._assert_refused("unfinished merge", via_cli=False)
+
+    def test_cli_refuses_stash_stack(self) -> None:
+        self._stash_edits()
+        self._assert_refused("stash", via_cli=True)
+
+    def test_helper_refuses_stash_stack(self) -> None:
+        self._stash_edits()
+        _git(self.work, "pack-refs", "--all")
+        self._assert_refused("stash", via_cli=False)
+
+    def _assert_both_refuse(self, reason: str) -> None:
+        self._assert_refused(reason, via_cli=True)
+        self._assert_refused(reason, via_cli=False)
+
+    def test_paused_cherry_pick(self) -> None:
+        self._pause_cherry_pick()
+        self._assert_both_refuse("cherry-pick")
+
+    def test_paused_cherry_pick_reftable(self) -> None:
+        result = git_utils.git(self.work, "refs", "migrate", "--ref-format=reftable", check=False)
+        if result.returncode:
+            self.skipTest("reftable migration unavailable")
+        self._pause_cherry_pick()
+        self.assertFalse((self.work / ".git/CHERRY_PICK_HEAD").exists())
+        self._assert_both_refuse("cherry-pick")
+
+    def _pause_cherry_pick(self) -> None:
+        # Picking the current commit again stops on an empty change.
+        with self.assertRaises(subprocess.CalledProcessError):
+            _git(self.work, "cherry-pick", "HEAD")
+        self.assertEqual(self._raw("rev-parse", "CHERRY_PICK_HEAD"), self._raw("rev-parse", "HEAD"))
+
+    def test_paused_revert(self) -> None:
+        # Resolve the modify/delete conflict with the current file, leaving a clean index.
+        with self.assertRaises(subprocess.CalledProcessError):
+            _git(self.work, "revert", "--no-edit", "HEAD^")
+        _git(self.work, "restore", "--source=HEAD", "--staged", "--worktree", "guide.txt")
+        self.assertEqual(self._raw("rev-parse", "REVERT_HEAD"), self._raw("rev-parse", "HEAD^"))
+        self._assert_both_refuse("revert")
+
+    def test_paused_rebase(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"GIT_SEQUENCE_EDITOR": ":"}),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            _git(self.work, "rebase", "-i", "--exec", "false", "HEAD^")
+        self.assertTrue((self.work / ".git/rebase-merge").is_dir())
+        self._assert_both_refuse("rebase")
+
+    def test_paused_bisect(self) -> None:
+        _git(self.work, "commit", "--allow-empty", "-m", "bad")
+        _git(self.work, "push", "origin", "master")
+        _git(self.work, "bisect", "start", "--no-checkout", "HEAD", "HEAD~2")
+        self.assertEqual(self._raw("rev-parse", "BISECT_HEAD"), self._raw("rev-parse", "HEAD^"))
+        self._assert_both_refuse("bisect")
+
+    def _add_submodule(self) -> None:
+        source = self.root / "library"
+        _git(self.root, "init", "-b", "master", str(source))
+        (source / "guide.txt").write_bytes(b"library guide")
+        _git(source, "add", "guide.txt")
+        _git(source, "-c", "user.name=Tester", "-c", "user.email=t@example.com",
+             "commit", "-m", "library")
+        _git(self.work, "submodule", "add", str(source), "nested")
+        _git(self.work, "commit", "-m", "add nested project")
+        _git(self.work, "push", "origin", "master")
+
+    def test_hidden_submodule_edits(self) -> None:
+        self._add_submodule()
+        _git(self.work, "config", "submodule.nested.ignore", "dirty")
+        path = self.work / "nested/guide.txt"
+        path.write_bytes(b"unfinished\n")
+        tip = self._raw("-C", "nested", "rev-parse", "HEAD")
+        self._assert_both_refuse("submodule")
+        self.assertEqual(path.read_bytes(), b"unfinished\n")
+        self.assertEqual(self._raw("-C", "nested", "rev-parse", "HEAD"), tip)
+
+    def test_hidden_submodule_gitlink(self) -> None:
+        self._add_submodule()
+        _git(self.work, "config", "submodule.nested.ignore", "all")
+        self._assert_both_refuse("submodule")
+
+    def test_hidden_submodule_gitlink_in_gitmodules(self) -> None:
+        self._add_submodule()
+        _git(self.work, "config", "--file", ".gitmodules", "submodule.nested.ignore", "all")
+        _git(self.work, "commit", "-am", "hide submodule")
+        _git(self.work, "push", "origin", "master")
+        self._assert_both_refuse("submodule")
+
+    def test_visible_submodule_clean_control(self) -> None:
+        self._add_submodule()
+        before = self._raw("ls-tree", "HEAD", "nested")
+        self.assertTrue(before.startswith(b"160000 commit "))
+        result = self._rewrite_cli(self.root / "backup.git")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._raw("ls-tree", "HEAD", "nested"), before)
+
+    def test_hidden_ignored_file(self) -> None:
+        (self.work / ".git/info/exclude").write_text("private/\n", encoding="utf-8")
+        path = self.work / "private" / "draft"
+        path.parent.mkdir()
+        path.write_bytes(b"local only\n")
+        self._assert_both_refuse("ignored")
+        self.assertEqual(path.read_bytes(), b"local only\n")
+
+    def test_recheck_unfinished_merge_before_filtering(self) -> None:
+        # Starting the merge after backup must not change any refs.
+        self._create_side_branch()
+        self._assert_late_refusal(self._start_merge, "unfinished merge")
+
+    def test_recheck_stash_stack_before_filtering(self) -> None:
+        self._assert_late_refusal(self._stash_edits, "stash")
+
+    def _assert_late_refusal(self, introduce: Callable[[], None], reason: str) -> None:
+        backup = self.root / "late.git"
+        before: dict[str, object] = {}
+        executable = rewrite._find_filter_repo()
+
+        def start_after_backup() -> str:
+            self.assertTrue(backup.is_dir())
+            introduce()
+            before.update(self._local_state())
+            return executable
+
+        remote = subprocess.check_output(["git", "show-ref"], cwd=self.bare)
+        plan = RewritePlan(self.work, "master", str(self.bare), backup, push=True)
+        with (
+            mock.patch.object(rewrite, "_find_filter_repo", side_effect=start_after_backup),
+            self.assertRaisesRegex(pipeline.PipelineError, reason),
+        ):
+            pipeline.run_rewrite(plan)
+        self.assertEqual(self._local_state(), before)
+        self.assertEqual(subprocess.check_output(["git", "show-ref"], cwd=self.bare), remote)
+        self.assertFalse((self.work / ".git/filter-repo").exists())
+
+    def test_cli_clean_rewrite_control(self) -> None:
+        remote = subprocess.check_output(["git", "show-ref"], cwd=self.bare)
+        head = self._raw("rev-parse", "HEAD")
+        tree = self._raw("rev-parse", "HEAD^{tree}")
+        result = self._rewrite_cli(self.root / "backup.git")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self._raw("rev-parse", "HEAD"), head)
+        self.assertEqual(self._raw("rev-parse", "HEAD^{tree}"), tree)
+        self.assertEqual(
+            self._raw("cat-file", "commit", "HEAD").partition(b"\n\n")[2],
+            b"feat: second commit\n\nCo-authored-by: Pat <pat@example.com>\n",
+        )
+        self.assertEqual(
+            self._raw("cat-file", "commit", "HEAD^").partition(b"\n\n")[2],
+            b"feat: first commit\n",
+        )
+        self.assertEqual(subprocess.check_output(["git", "show-ref"], cwd=self.bare), remote)
 
     def test_guard_rejects_dirty_or_hidden_index_before_both_rewrite_apis(self) -> None:
         file = self.work / "guide.txt"
@@ -661,9 +1017,69 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertTrue(temporary_marker.is_dir())
         self.assertFalse(backup.with_name(backup.name + ".rewrite-state.json").exists())
 
+    def _recovery_snapshot(self) -> bytes:
+        _git(self.work, "tag", "-a", "checkpoint", "-m", "preserve this tag")
+        _git(self.work, "branch", "local-only", "HEAD^")
+        return self._raw("show-ref", "--heads", "--tags")
+
+    def _assert_restore(self, backup: Path, expected: bytes) -> None:
+        _git(backup, "fsck", "--full", "--no-reflogs")
+        restored = self.root / "restored.git"
+        _git(self.root, "init", "--bare", "--initial-branch", "master", str(restored))
+        _git(restored, "fetch", "--no-tags", str(backup),
+             "refs/sanitize-backup/heads/*:refs/heads/*",
+             "refs/sanitize-backup/tags/*:refs/tags/*")
+        _git(restored, "fsck", "--full", "--no-reflogs")
+        self.assertEqual(subprocess.check_output(["git", "show-ref"], cwd=restored), expected)
+
+    @unittest.skipUnless(os.name == "posix", "requires an isolated POSIX process group")
+    def test_hard_stop_during_filter_restores_branches_and_tags(self) -> None:
+        import json
+
+        expected = self._recovery_snapshot()
+        remote = subprocess.check_output(["git", "show-ref"], cwd=self.bare)
+        original = self._raw("rev-parse", "HEAD")
+        backup = self.root / "backup.git"
+        done = self.root / "imported"
+        wrapper = self.root / "git"
+        # Pause after the real import updates refs, before filter-repo can finish.
+        wrapper.write_text(
+            '#!/bin/sh\nfor arg in "$@"; do if [ "$arg" = fast-import ]; then\n'
+            '  "$REAL_GIT" "$@" || exit $?\n'
+            '  : > "$IMPORTED"\n  exec sleep 30\nfi; done\nexec "$REAL_GIT" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        env = {
+            **os.environ, "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
+            "REAL_GIT": str(shutil.which("git")), "IMPORTED": str(done),
+        }
+        process = subprocess.Popen(
+            [*_cli_command(), "rewrite", "--path", str(self.work), "--remote-url",
+             str(self.bare), "--backup-dir", str(backup), "--push"],
+            start_new_session=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        try:
+            deadline = time.monotonic() + 15
+            while not done.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+            _, stderr = process.communicate(timeout=10)
+        self.assertTrue(done.exists(), stderr)
+        self.assertEqual(process.returncode, -signal.SIGKILL)
+        self.assertNotEqual(self._raw("rev-parse", "HEAD"), original)
+        self.assertEqual(subprocess.check_output(["git", "show-ref"], cwd=self.bare), remote)
+        state = json.loads(pipeline._state_path(backup).read_bytes())
+        self.assertEqual(state["phase"], "backup-ready")
+        self.assertEqual(state["expected_remote"], original.decode().strip())
+        self._assert_restore(backup, expected)
+
     def test_post_rewrite_marker_write_failure_preserves_previous_marker(self) -> None:
         import json
 
+        expected = self._recovery_snapshot()
         original = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.work, capture_output=True, text=True, check=True,
         ).stdout.strip()
@@ -686,7 +1102,7 @@ class EndToEndRewriteTest(unittest.TestCase):
             "TEST_FILTER": executable, "TEST_MARKER_TMP": str(temporary_marker),
         })
         result = subprocess.run(
-            [sys.executable, "-m", "ai_repo_sanitize.cli", "rewrite", "--path", str(self.work),
+            [*_cli_command(), "rewrite", "--path", str(self.work),
              "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
              "--push"], env=environment, capture_output=True, text=True, check=False,
         )
@@ -710,6 +1126,7 @@ class EndToEndRewriteTest(unittest.TestCase):
         self.assertEqual(state["phase"], "backup-ready")
         self.assertEqual(state["expected_remote"], original)
         self.assertTrue(temporary_marker.is_dir())
+        self._assert_restore(backup, expected)
 
     def test_filter_failure_after_local_rewrite_leaves_backup_ready_marker(self) -> None:
         import json
@@ -1079,8 +1496,7 @@ class EndToEndRewriteTest(unittest.TestCase):
             "TEST_GIT": str(real_git), "TEST_PUSH_LOG": str(log),
         })
         backup = self.root / "backup-ambiguous-push.git"
-        installed = os.environ.get("SANITIZE_TEST_CLI")
-        command = [installed] if installed else [sys.executable, "-m", "ai_repo_sanitize.cli"]
+        command = _cli_command()
         result = subprocess.run(
             [*command, "rewrite", "--path", str(self.work),
              "--branch", "master", "--remote-url", str(self.bare), "--backup-dir", str(backup),
