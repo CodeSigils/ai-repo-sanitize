@@ -5,13 +5,16 @@
 > check is advisory: it warns when code changes have no accompanying Markdown
 > change, but maintainers decide which documentation needs revision.
 >
-> Last reviewed: 2026-12-29 (owner: @CodeSigils)
+> Last reviewed: 2026-12-30 (owner: @CodeSigils)
 
 ## How to read this roadmap
 
 Each item states its **goal**, relevant evidence, and a rough **landing**
 point. Completed work identifies the verification that supports it; queued
 items remain decisions until their implementation and evidence land.
+
+Use the [release checklist](#next-audit-and-release-checks) to verify each
+delivery and its downstream use. Keep routine use read-only.
 
 ## v0.1 — core flow
 
@@ -186,7 +189,6 @@ breaks.
   from the branch pushed. See [design decisions](RESEARCH.md#5-design-decisions).
 - The [recovery guide](MAINTENANCE.md#logging-and-state) owns the phase table.
   The claims checker includes operational documentation and report paths.
-
 - The [credit matrix](tests/test_release_matrix.py) checks raw messages
   across the hook, proposed-message check, history scan, preview and rewrite.
   The [recovery drill](tests/test_integration.py) simulates an accepted push
@@ -195,16 +197,78 @@ breaks.
   versions and exercise both scenarios against the installed wheel. The
   2026-12-29 audit found 68 local Graphify files in a source build. The
   published v0.2.0 source archive and the clean checkout were unaffected.
+- The published v0.3.0 artifacts passed the installed-wheel checks. The
+  pinned `uvx` example ran successfully. Doom adopted the verified commit
+  in [PR #3](https://github.com/CodeSigils/doom-config/pull/3) for its
+  read-only hook and CI checks.
+
+## v0.3.1 safety patch
+
+### Release notes
+
+Use a fresh disposable clone and a clean Git environment. v0.3.0 can
+silently clear a pending merge, duplicate a stash entry or operate on a
+different repository when Git paths are inherited. A mirror of refs can
+miss earlier stash entries. Preserve the original repository. If a run
+stopped or its outcome is uncertain, [inspect the backup, marker and remote](MAINTENANCE.md#logging-and-state)
+before retrying. This update cannot restore previously lost work.
+
+The patch refuses [redirected repository paths](RESEARCH.md#inherited-git-paths),
+unfinished operations, stashes, ignored files and hidden submodule changes.
+A separate index blocks rewriting. The file-only commit hook still works
+inside Git. Signature loss and publication continue to require explicit
+approval.
+
+### Unfinished merges and stashes
+
+The [v0.3.0 trial](RESEARCH.md#unfinished-merges-and-stashes) showed that
+an empty status can hide an unfinished merge and that the mirror may lack
+older stashes. Both `rewrite` and `rewrite_messages()` now use the
+[shared guard](src/ai_repo_sanitize/safety.py) to refuse either condition
+at entry and again before filtering. Neither operation should be cleared
+automatically.
+
+- [Integration tests](tests/test_integration.py) verify the merge parents
+  and message, stash order, object IDs and contents, index bytes, tracked
+  file, local refs and bare remote tips. Initial refusal leaves no backup
+  or marker. Late refusal preserves the newly introduced work.
+- The [installed-wheel checks](scripts/check-release.py) cover both CLI
+  refusals with publication requested against a throwaway remote and a
+  successful local rewrite with exact expected message bytes.
+
+### Paused operations, submodules and recovery
+
+- [Pending-work trials](RESEARCH.md#paused-operations-and-hidden-work)
+  cover clean-looking cherry-picks, reverts, rebases and bisects, ignored
+  files and hidden submodule edits. The preflight also rejects submodule
+  `ignore=all` before export can omit a gitlink. A visible clean submodule
+  remains supported.
+- [Shared-history and interruption drills](RESEARCH.md#interrupted-recovery-and-shared-history)
+  verify signed merge and tag handling, a single leased publication target,
+  abrupt termination during filtering and a failed marker write. Both
+  interrupted cases restored original branch and tag IDs in a separate
+  repository. The installed-wheel gate repeats these cases on POSIX.
 
 ## Next audit and release checks
 
-1. **Measure large histories** before adding more scanning infrastructure.
-   Record elapsed time, peak memory and Git process counts for a long clean
-   history and one with scattered matches. Compare full scans with the CI
-   missing-base fallback. Use the same commit set and verify identical findings.
-2. **Review downstream adoption** after a tagged release passes its checks.
-   Recheck the README examples against the published artifact, then propose
-   pin updates separately for consumers. Keep existing pins until approved.
+For each patch, run the [release checks](MAINTENANCE.md#releasing) from a
+clean checkout of the intended release commit. Confirm that the tag is
+unused and obtain publication approval. Include safety limits and recovery
+steps in the release notes. Recheck published artifacts before considering
+downstream pin changes.
+
+For future preservation tests, use generated histories, isolated Git
+configuration, temporary identities, file-only transport and throwaway
+bare remotes. Mock hosted APIs. Record versions, expectations, actual
+changes, recovery and limits in [RESEARCH.md](RESEARCH.md). Reproduce
+failures in tests before marking them fixed. Never use live projects,
+production credentials or a real default-branch switch.
+
+### Performance after safety checks
+
+Measure elapsed time, peak memory and Git process counts for a long clean
+history and one with scattered matches. Compare full scans with the CI
+missing-base fallback using the same commits and verify identical findings.
 
 ## Other queued work
 
