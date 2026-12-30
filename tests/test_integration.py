@@ -12,6 +12,7 @@ it via the dev dependency group.
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -2199,6 +2200,48 @@ class EndToEndRewriteTest(unittest.TestCase):
 
 
 class AllRefScanTest(unittest.TestCase):
+    def test_pull_head_changes_scan_scope_but_object_lookup_does_not(self) -> None:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True):
+            work = Path(tmp)
+            _git(work, "init", "--initial-branch", "main")
+            _git(work, "config", "user.name", "Tester")
+            _git(work, "config", "user.email", "t@example.invalid")
+            _git(work, "commit", "--allow-empty", "-m", "clean")
+            flagged = git_utils.git(
+                work, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "trial",
+                "-m", "Co-authored-by: Claude",
+            ).stdout.strip()
+            pull = "refs/pull/42/head"
+            for phase in ("object-only", "pull-head", "after-removal"):
+                if phase == "pull-head":
+                    _git(work, "update-ref", pull, flagged)
+                elif phase == "after-removal":
+                    _git(work, "update-ref", "-d", pull, flagged)
+                _git(work, "cat-file", "-e", flagged)
+                before = git_utils.git(work, "show-ref").stdout
+                expected = [flagged] if phase == "pull-head" else []
+                for command in ("check", "preview"):
+                    with self.subTest(phase=phase, command=command):
+                        result = subprocess.run(
+                            [*_cli_command(), command, "--path", str(work), "--format", "json"],
+                            capture_output=True, text=True, check=False,
+                        )
+                        self.assertEqual(
+                            result.returncode, int(command == "check" and bool(expected)),
+                            result.stderr,
+                        )
+                        data = json.loads(result.stdout)
+                        self.assertEqual(data["scope"], "all_refs")
+                        if command == "check":
+                            self.assertEqual(data["scanned_commit_count"], 1 + len(expected))
+                            rows = data["offending_commits"]
+                        else:
+                            rows = data["matching_commits"]
+                        self.assertEqual([row["sha"] for row in rows], expected)
+                        self.assertEqual(git_utils.git(work, "show-ref").stdout, before)
+
     def test_residual_scan_rejects_required_commit_outside_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "work"

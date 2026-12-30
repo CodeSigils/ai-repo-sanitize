@@ -274,6 +274,22 @@ The agent's actual instruction context, proposed message, recorded commit
 and enforced range remain separate observations. Keep history repair
 outside routine prevention. No client-specific integration is planned.
 
+### Contributor display follow-up
+
+The [Doom recheck](reports/doom-config-sanitizer-check.md#contributor-display-follow-up-2026-12-30)
+found no matching attribution on fetched refs, including the CI recovery
+commit. GitHub still resolves the two original commits with the old
+credit by ID. The cause of the recurring sidebar entry is unknown. Keep
+display checks separate from rewrite success criteria. Follow the
+[sidebar procedure](MAINTENANCE.md#when-the-contributors-sidebar-disagrees)
+and escalate if the discrepancy persists after about 24 hours. Reopen repair only
+with an affected ref and commit, followed by a separate owner decision.
+
+The [read-only regression](RESEARCH.md#which-refs-did-the-agent-actually-check)
+now covers both JSON commands with an old object, a pull head pointing
+at it and the same object after removing the fixture ref. The hosted
+display remains an observation for the owner.
+
 ## Next audit and release checks
 
 For each patch, run the [release checks](MAINTENANCE.md#releasing) from a

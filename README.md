@@ -206,7 +206,9 @@ not every retained object or every copy of the repository.
 
 Run `ai-repo-sanitize rewrite --help` for rewrite options.
 Contributor lookup requires `--check-contributors` and a successful GitHub
-push. It is informational. `--nudge-cache` also requires `--push`, a verified
+push. It is informational. If the [sidebar disagrees](MAINTENANCE.md#when-the-contributors-sidebar-disagrees),
+check published refs and allow time for GitHub to refresh.
+`--nudge-cache` also requires `--push`, a verified
 GitHub destination and published tip, the current default branch and the
 `gh` CLI. It pushes a temporary branch, switches the GitHub default, then
 attempts restoration and deletion. This unsupported last resort can leave

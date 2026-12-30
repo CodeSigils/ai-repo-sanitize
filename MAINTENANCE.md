@@ -187,7 +187,7 @@ workflow.
    without changing the target repository:
 
    ```bash
-   gh api "repos/OWNER/REPOSITORY/contributors?per_page=100"
+   gh api --paginate "repos/OWNER/REPOSITORY/contributors?per_page=100" --jq '.[] | [.login, .contributions] | @tsv'
    ```
 
 4. Treat the JSON files as raw evidence, then add a dated Markdown report
@@ -202,6 +202,30 @@ workflow.
    scripts/check-doc-claims.py`. After the evidence is safely recorded, remove only the
    exact `audit_dir` created in step 1; do not reuse or recursively delete a
    workspace path.
+
+### When the Contributors sidebar disagrees
+
+1. Record the repository URL, default tip, time of the history change and
+   a timestamped screenshot of the rendered entry. Check its profile link
+   separately from its display name. Redact private details.
+2. In the disposable full clone above, list advertised refs and fetch pull
+   heads before the counts and scans in step 2. Record failures or omissions
+   as limits on coverage. Never fetch these into the user's working copy.
+
+   ```bash
+   git -C "$audit_dir/repository" ls-remote origin
+   git -C "$audit_dir/repository" fetch origin '+refs/pull/*/head:refs/pull/*/head'
+   ```
+
+3. Compare reachable authors, committers and message trailers with GitHub's
+   per-commit authors and paginated contributor list. Identify the exact
+   affected refs and IDs for owner review. An old ID resolving directly
+   does not establish reachability. Keep local recovery copies intact.
+4. If only the display disagrees, [allow about 24 hours](https://docs.github.com/en/repositories/viewing-activity-and-data-for-your-repository/viewing-a-projects-contributors)
+   after the history change, then recheck the sidebar and refs. If it
+   persists, provide the evidence to the owner for a support request.
+   Do not rewrite, push or switch defaults to test a display hypothesis.
+   See the [research and examples](RESEARCH.md#github-contributor-sidebar-and-reachable-attribution).
 
 ## CI layout
 

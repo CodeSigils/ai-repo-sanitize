@@ -78,6 +78,12 @@ review gates.
   and *zero jobs*, leaving no logs; stop and treat the local gate as insufficient
   until the remote run is green or the workflow issue is diagnosed. See
   [RESEARCH.md §2](RESEARCH.md#2-git-and-ci-mechanics-empirically-verified).
+- **Unexpected contributor after repair:** start with the
+  [sidebar procedure](MAINTENANCE.md#when-the-contributors-sidebar-disagrees)
+  and the [research record](RESEARCH.md#github-contributor-sidebar-and-reachable-attribution).
+  A screenshot or old commit lookup alone cannot identify a currently
+  affected ref. Preserve reports, backups and refs. Permission to install
+  prevention does not authorize disposal, repair or publication.
 - **External verification:** Before repeating external-repository verification,
   read [`reports/`](reports/) and follow the read-only temporary-clone procedure
   in [MAINTENANCE.md](MAINTENANCE.md#read-only-external-repository-verification).
