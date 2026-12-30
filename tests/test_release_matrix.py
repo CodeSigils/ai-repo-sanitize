@@ -75,7 +75,7 @@ class ReleaseMatrix(unittest.TestCase):
         repo = tmp / "work"
         repo.mkdir()
         env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_ALLOW_PROTOCOL": "file",

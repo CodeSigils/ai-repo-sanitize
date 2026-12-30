@@ -1,6 +1,6 @@
 # Research and Decisions (RESEARCH.md)
 
-Last reviewed: 2026-12-29. Reference document: cites the external sources and records the
+Last reviewed: 2026-12-30. Reference document: cites the external sources and records the
 design decisions built on them. Re-verify relevant findings when a behavior or validation
 contract changes.
 
@@ -910,6 +910,145 @@ absent); awesome-agent-trust has no hooks at all.
     checkout using [the release checker](scripts/check-release.py).
     The installed-wheel drill uses disposable file-only remotes and checks
     recovery after a lost response. It never switches a live GitHub default.
+
+### Unfinished merges and stashes
+
+On 2026-12-29, v0.3.0 (`1e86828`) was tested with Git
+`2.53.0.697.g625c4fb2daa` and git-filter-repo `a40bce548d2c`. Each trial
+used a new temporary repository with a matching credit in an ancestor, a
+tracked file and an empty porcelain status. Global and system Git settings
+were isolated. Only file transport was enabled. The CLI used a mirror of
+a local bare remote without `--push`. The Python helper ran separately
+on equivalent fixtures. Neither test used an existing project as input.
+
+- **Pending merge.** Add an empty commit on a side branch, return to the
+  original branch and start a no-fast-forward merge with `--no-commit`.
+  Both entry points returned success and changed refs. `MERGE_HEAD` and
+  `MERGE_MSG` disappeared. The checked-out tree stayed identical, but the
+  pending merge was gone.
+- **Stash stack.** Stash two different edits of the tracked file, older
+  first. Both entry points returned success. The list changed from
+  `new, old` to `new, new, old`, confirmed by reading each entry's file.
+  Both edits remained locally accessible. The CLI mirror contained the
+  original newest stash object and lacked the older one. A mirror of the
+  current stash ref cannot be relied on to restore the full stack.
+- **Control.** With no merge or stash, both entry points rewrote the
+  matching history and retained the checked-out tree. The local bare
+  remote's branch tip stayed unchanged in all three CLI trials.
+
+Git documents that [status](https://git-scm.com/docs/git-status) describes
+path differences, [merge](https://git-scm.com/docs/git-merge) can stop
+before creating the commit, and [older stashes](https://git-scm.com/docs/git-stash)
+reside in the stash reflog. These references explain why the trial inspected
+operation state and individual stash entries in addition to the file tree.
+The observed effects above are specific to the tested versions.
+
+**Regression check, 2026-12-30.** With the same Git and filter versions,
+[seven integration cases](tests/test_integration.py) ran against the
+archived v0.3.0 source and the working fix. The released CLI rewrote and
+pushed to the disposable bare remote when asked to publish in both initial
+cases. The helper also proceeded, including with a packed stash ref. A
+merge started after backup changed no refs and slipped through the final
+check. A late stash already triggered the generic ref-change check in
+v0.3.0. That case failed only the new requirement for a stash-specific
+refusal. The clean control passed on both versions.
+
+All seven cases passed with the [shared preflight](src/ai_repo_sanitize/safety.py).
+Initial refusals created no mirror or state marker. Late checks preserved
+the work introduced after backup. Snapshots compared merge metadata,
+ordered stash IDs and edits, index bytes, tracked contents, local refs
+and remote tips. Read-only scans still reported the seeded credit. The
+[wheel gate](scripts/check-release.py) repeats both initial CLI refusals
+and the clean control. No published history changed. These checks do not
+lock out concurrent writers. The [roadmap](ROADMAP.md#next-audit-and-release-checks)
+tracks the release decision.
+
+### Paused operations and hidden work
+
+On 2026-12-30, the [integration tests](tests/test_integration.py) compared
+archived v0.3.0 source with the working changes using Git
+`2.53.0.697.g625c4fb2daa` and git-filter-repo `a40bce548d2c`. Each case
+used an isolated temporary history, file-only transport and a bare remote.
+The CLI requested a push to expose the actual publication boundary.
+
+- An empty cherry-pick, a conflicted revert resolved to the current file
+  and a [bisect without checkout](https://git-scm.com/docs/git-bisect)
+  all had empty porcelain output. v0.3.0 rewrote and published in each
+  case. An interactive rebase paused by a failing command already stopped
+  at detached HEAD. The new check names the operation.
+- [Git's special refs](https://git-scm.com/docs/git-rev-parse) include
+  `CHERRY_PICK_HEAD` and `REVERT_HEAD`. A reftable trial kept the former
+  without a loose file. Check with Git when these files are absent.
+  File and reftable cherry-picks both reproduced the original failure.
+- An ignored draft and a modified submodule with `ignore=dirty` each
+  allowed publication. This establishes missed work, not loss of those
+  files. [Git status](https://git-scm.com/docs/git-status) supports
+  `--ignored` and `--ignore-submodules=none`. Both are now explicit.
+  This check covers the superproject's status, not every nested repository.
+- With `ignore=all` in local configuration or
+  [`.gitmodules`](https://git-scm.com/docs/gitmodules), even a clean
+  submodule failed tree verification after local refs changed. The remote
+  stayed intact. On the local configuration fixture, `git fast-export --all`
+  omitted the mode-160000 entry. Adding `--ignore-submodules=none` to that
+  diagnostic restored it. The preflight conservatively refuses either
+  source of `ignore=all`, including an overridden entry. A normal clean
+  submodule retained its exact gitlink after rewriting.
+
+Both entry points now refuse the unsafe fixtures before backup or filtering.
+Tests compare operation files, local refs, index bytes, tracked contents,
+hidden edits and remote tips. The read-only scan and preview still work.
+
+### Interrupted recovery and shared history
+
+On 2026-12-30 the same [disposable suite](tests/test_integration.py) and
+tool versions exercised three additional boundaries. These checks also
+passed against archived v0.3.0.
+
+- **Interrupted filtering.** Pause after the real fast-import updates
+  local refs, while filter-repo is waiting. Terminate the isolated CLI
+  process group with SIGKILL. In a separate trial, make the next marker
+  write fail after filtering. Both left changed local history, an unchanged
+  remote and a `backup-ready` marker. Fetching the saved local branches
+  and annotated tag into an empty bare repository reproduced every original
+  ID. Both the mirror and restored object store passed `git fsck --full
+  --no-reflogs`. No push was retried. These trials do not simulate disk
+  loss or prove durability after a power failure.
+- **Signed shared history.** A five-commit fixture used an ephemeral SSH
+  key, a signed merge and tag, two remote branches and one local-only
+  branch. Refusal without consent left all tips intact. With explicit
+  fixture-only consent the expected raw commits matched, including parent
+  order, trees, author and committer timestamps, and message bytes. The
+  local signatures were removed. Only the leased remote branch changed.
+  A fresh clone retained the original signed tag and still reported the
+  credit on other refs.
+
+See the [recovery procedure](MAINTENANCE.md#logging-and-state) and
+[installed-wheel checks](scripts/check-release.py).
+
+### Inherited Git paths
+
+On 2026-12-30 a review of the unguarded environment on the v0.3.0 base
+with Git `2.53.0.697.g625c4fb2daa` and git-filter-repo `a40bce548d2c`
+used two throwaway clones with the same initial tip and file-only
+transport. Each trial set one variable for the invocation.
+
+- With `GIT_DIR` targeting the other clone, `rewrite_messages()` changed
+  that clone's tip and left the requested one untouched. Pointing at a
+  separate clean repository made `check` and `preview` miss a seeded credit.
+- An alternate `GIT_INDEX_FILE` containing the original index hid a staged
+  draft when the worktree matched HEAD. The helper rewrote the branch.
+- With `GIT_OBJECT_DIRECTORY` pointing into the other clone, the requested
+  branch moved but `git fsck --full` failed after the override was removed.
+
+The [shared checks](src/ai_repo_sanitize/safety.py) refuse repository
+redirection before Git discovery. Both rewrite paths also reject an
+alternate index and repeat the repository checks before filtering. The
+[regressions](tests/test_integration.py) verify unchanged refs and index,
+object integrity without the overrides, no backup, and the independent
+file-only hook. The [release checker](scripts/check-release.py) isolates
+its manifest and fixtures from inherited Git paths and removes pytest
+selection overrides. This is a guard against accidental redirection, not
+a sandbox for untrusted Git configuration or executables.
 
 ## 6. Reference URLs
 

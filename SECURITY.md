@@ -1,6 +1,6 @@
 # Security Policy
 
-> Last reviewed: 2026-12-29
+> Last reviewed: 2026-12-30
 
 ## Scope
 
@@ -17,11 +17,15 @@ and body text until an owner explicitly approves the exact commit and line.
 Report accidental deletion or missed machine credit privately with a
 minimal synthetic example. Never use an approval to suppress human credit.
 
-Use a full, disposable single-worktree clone. Refuse hidden index entries
-and keep other processes from editing the checkout. The ref backup cannot
-recover pending filesystem edits. Local checks cover locally reachable
-history. A successful push updates one branch. Verify the destination
-separately before claiming repository-wide cleanup.
+Use a full, disposable single-worktree clone from a clean Git environment.
+Inherited Git paths can redirect a scan or rewrite to another checkout.
+Refuse hidden index entries
+and keep other processes from editing the checkout. Leave pending Git
+operations, stashes, ignored files and submodule edits in the original
+repository. A ref backup cannot reliably recover them. Review the
+[rewrite preconditions](README.md#rewrite-a-disposable-clone). A successful
+push updates one branch. Verify the destination separately before claiming
+repository-wide cleanup.
 
 Use credential-free remote URLs and a Git credential helper. The mirror
 configuration and [recovery marker](MAINTENANCE.md#logging-and-state)

@@ -1,6 +1,6 @@
 # Maintenance
 
-> Last reviewed: 2026-12-29
+> Last reviewed: 2026-12-30
 
 Operational guide for maintainers of `ai-repo-sanitize`. For contribution
 workflow see [CONTRIBUTING.md](CONTRIBUTING.md); for security matters see
@@ -257,7 +257,7 @@ From a fresh checkout of the intended `master` commit, run the
 prospective tag in a new output directory. Set `tag` to the intended version.
 
 ```sh
-tag=v0.3.0
+tag=v0.3.1
 artifacts=$(mktemp -d)
 uv build --out-dir "$artifacts"
 uv run --locked python scripts/check-release.py --dist "$artifacts" --tag "$tag"
@@ -265,8 +265,11 @@ uv run --locked python scripts/check-release.py --dist "$artifacts" --tag "$tag"
 
 The [release checker](scripts/check-release.py) compares both archives to
 tracked files, checks versions, installs the wheel in a temporary environment
-and runs the credit matrix and recovery drill. Git's local excludes alone
-cannot keep files out of a source archive. Keep generated `graphify-out/`
+and exercises credit decisions, pending-work refusals, clean controls,
+signed shared history and [recovery drills](RESEARCH.md#interrupted-recovery-and-shared-history).
+Run it on POSIX with `git-filter-repo` and `ssh-keygen` on `PATH`.
+The signing key exists only in a temporary fixture. Git's local excludes
+alone cannot keep files out of a source archive. Keep generated `graphify-out/`
 data outside distributions. Investigate unexpected files before tagging.
 
 1. With publication approval, confirm the checked commit still matches
@@ -288,15 +291,23 @@ otherwise) or as a one-off HTTPS fallback (see Troubleshooting).
 
 ## The rewrite flow, in summary
 
-The tool's own `rewrite` command is the safe wrapper around `git filter-repo`.
-Maintainers who run it on a real repository should remember:
+Keep routine use read-only. Rehearse `rewrite` in a fresh disposable clone.
+Use a shell outside any Git hook with no repository or index overrides.
+Leave the original checkout and its unfinished work intact. A mirror cannot
+reconstruct a pending merge or guarantee recovery of the stash reflog.
+See the [v0.3.0 trials](RESEARCH.md#unfinished-merges-and-stashes).
 
 1. Inspect `preview` first. Review each ambiguous line in its original commit
    and obtain the owner's decision. Approve only confirmed machine credit,
    using the exact `--approve-removal FULL_SHA:LINE` from the preview. Never
    treat name collisions as proof of authorship. Start from a clean full
    clone with a single worktree and an ordinary index. Use an exact branch
-   name. With no matches, the tool skips the entire mutation path. Otherwise
+   name. Check [rewrite preconditions](README.md#rewrite-a-disposable-clone)
+   even with empty porcelain status. Inspect submodule ignore settings in
+   both Git configuration and `.gitmodules`. If preflight fails after
+   backup, keep the mirror and inspect the
+   [state marker](#logging-and-state) before retrying in another clone.
+   With no matches, the tool skips the entire mutation path. Otherwise
    it checks for signatures across all planned refs before creating a
    backup. Record the owner's explicit decision before using
    `--allow-signature-loss`. If signatures must survive, stop. The tool
@@ -391,6 +402,15 @@ A phase records progress, never a lock or a guarantee about current refs.
 | `pushed` | Confirm the remote tip and rescan a fresh clone. A subsequent optional operation may still be pending. |
 | `nudge-started` | Inspect the live default and `refresh/sidebar-flush`. Coordinate restoration with the owner. Never delete a current default or a branch with an unexpected tip. Confirm the original default before any cleanup. |
 | `completed` | Read `pushed` and `target_changed`. Review `outside_target` and check the remote independently if published. Keep the mirror until the owner accepts the result. |
+
+For a restoration drill, keep the mirror intact. In a separate empty
+bare repository, fetch `refs/sanitize-backup/heads/*` into `refs/heads/*`
+and `refs/sanitize-backup/tags/*` into `refs/tags/*` with `--no-tags`.
+These are the saved local refs. The mirror's ordinary branches and tags
+reflect the remote at backup time. Compare all restored branch and tag IDs
+with an independent pre-run inventory and run `git fsck --full --no-reflogs`
+on both repositories. A successful drill covers those refs and their
+reachable objects. It does not reconstruct the worktree or reflogs.
 
 A missing, unreadable or stale marker leaves the operation uncertain.
 Inspect the mirror, worktree and remote before retrying. Do not infer a

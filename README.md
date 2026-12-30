@@ -1,6 +1,6 @@
 # ai-repo-sanitize
 
-> Last reviewed: 2026-12-29
+> Last reviewed: 2026-12-30
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/CodeSigils/ai-repo-sanitize/actions/workflows/ci.yml/badge.svg)](https://github.com/CodeSigils/ai-repo-sanitize/actions/workflows/ci.yml)
@@ -14,6 +14,11 @@ This tool grew out of [an unexpected co-author credit on GitHub](https://codesig
 It works on message text such as `Co-authored-by: Claude <noreply@anthropic.com>`.
 It does not change author identities or guarantee a GitHub sidebar refresh.
 
+> **v0.3.1 safety update** — Use a fresh disposable clone and a clean Git
+> environment. v0.3.0 can lose a pending merge or change the stash stack.
+> Before retrying an interrupted run, [inspect the mirror, marker and remote](MAINTENANCE.md#logging-and-state).
+> See the [rewrite preconditions](#rewrite-a-disposable-clone).
+>
 > **Upgrading from v0.2.0** — v0.3.0 narrows automatic removal and requires
 > exact line approvals for ambiguous credits. Use a full clone for history
 > checks. GitHub contributor lookup now requires `--check-contributors` and
@@ -24,7 +29,7 @@ It does not change author identities or guarantee a GitHub sidebar refresh.
 
 ```mermaid
 flowchart TD
-    Start["Check worktree, branch and options"] --> Scan{"Any matching commits?"}
+    Start["Check pending work, branch and options"] --> Scan{"Any matching commits?"}
     Scan -->|No| Skip["Leave history and remote unchanged"]
     Scan -->|Yes| Consent{"Required approvals present?"}
     Consent -->|No| Stop["Stop before filtering"]
@@ -76,17 +81,18 @@ to signature loss.
 ## Run without installing
 
 Requirements: `git`, Python 3.10 or newer, and
-[uv](https://docs.astral.sh/uv/). Download and run a chosen release temporarily
-with this command:
+[uv](https://docs.astral.sh/uv/). The examples on this page require the
+`v0.3.1` tag to be published. To test a candidate before publication,
+[run from source](#run-from-source).
 
 ```bash
-uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.0 \
+uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.1 \
   ai-repo-sanitize check --path .
 ```
 
 `uvx` downloads the named GitHub revision (a release tag in this example),
 runs `ai-repo-sanitize` in a temporary isolated environment, then leaves no
-persistent tool installation. Replace `@v0.3.0` with a later released tag or a
+persistent tool installation. Replace `@v0.3.1` with a later released tag or a
 full 40-character commit SHA; do not track `master` in automation.
 
 ## Run from source
@@ -112,6 +118,12 @@ ai-repo-sanitize preview --path . --format json
 
 ### Rewrite a disposable clone
 
+**Use a fresh disposable clone.** Leave pending operations, stashes,
+ignored files and submodule edits in the original repository. A clean
+status can hide them. A mirror of refs can miss older stash entries.
+[Published v0.3.0 lacks these safeguards](RESEARCH.md#unfinished-merges-and-stashes).
+Keep other writers out of the clone throughout the run.
+
 Run this example from the root of a fresh clone after reviewing the matches.
 Verify the origin URL contains no credentials. Choose an unused backup path
 outside the worktree and replace `main` with your local branch name.
@@ -128,12 +140,22 @@ owner-approved publication, start again in a fresh clone with a new backup
 path and add `--push` to the same command. Repeating the command on an
 already cleaned clone will find no matches and skip publication.
 
-`rewrite` changes the local clone in place. Start from a full disposable
-clone and keep an independent backup. Run each rewrite alternative in a
-separate fresh clone. Use a direct local branch name, never a revision
-expression. Additional registered worktrees, staged or unstaged changes,
-untracked files and index entries marked `assume-unchanged` or `skip-worktree`
-block rewriting. Keep other writers out of the clone during the run.
+`rewrite` changes the local clone in place. Keep an independent backup.
+Start each trial in a separate full clone and use a direct local branch
+name. The updated source checks these conditions before backup and again
+before filtering. It refuses to proceed with any of the following.
+
+- A pending merge, rebase, patch application, cherry-pick, revert or bisect,
+  or an existing stash.
+- Additional registered worktrees, staged or unstaged edits, untracked
+  or ignored files, or `assume-unchanged` or `skip-worktree` index entries.
+- Dirty submodules visible to Git with `--ignore-submodules=none`, or
+  `submodule.<name>.ignore=all` in Git configuration or `.gitmodules`.
+  [The latter can omit a submodule from exported history](RESEARCH.md#paused-operations-and-hidden-work).
+
+Keep build outputs and environments outside the trial clone. Do not clear
+stashes or delete ignored files to pass the check.
+
 A clean scan skips filtering, backup, push and cache changes. Preview lists
 attribution matches only. Rewriting can change descendant IDs and affect
 signed objects elsewhere in the clone, including on other refs.
@@ -200,9 +222,15 @@ check accepts text output only. JSON changes only stdout and preserves
 the exit-code contract. It does not create report files or alter any repository. Use the human-readable default for
 interactive work.
 
+Run history commands from a shell where Git selects the repository by
+`--path`. To avoid inspecting or modifying another clone, the tool refuses
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
+`GIT_NAMESPACE`, `GIT_SHALLOW_FILE` and `GIT_GRAFT_FILE`. Rewriting also
+refuses `GIT_INDEX_FILE` because it can hide staged work. The proposed-message
+hook reads a single file and needs no repository.
+
 Use full clones for both history commands. Shallow and partial clones
-are refused. The proposed-message check reads one file independently.
-The history scanner reads raw reachable commit objects and refuses
+are refused. The history scanner reads raw reachable commit objects and refuses
 NUL bytes. Each scan uses the commit IDs captured at its start. Changes
 to refs during a scan may be missed. The tool refuses repositories with Git
 replacement refs and disables replacement lookup during scanning. Avoid changing local refs during a scan or
@@ -211,7 +239,7 @@ rewrite.
 ## Use in downstream CI
 
 Run the history check after checkout with `fetch-depth: 0`. This example
-uses the released scanner and needs no persistent installation.
+uses the scanner from the specified tag and needs no persistent installation.
 
 ```yaml
 steps:
@@ -222,7 +250,7 @@ steps:
     with:
       version: "0.11.7"
   - name: Fail on AI attribution trailers
-    run: uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.0 ai-repo-sanitize check --path .
+    run: uvx --from git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.1 ai-repo-sanitize check --path .
 ```
 
 Review action pins alongside [ci.yml](.github/workflows/ci.yml). Pin the tool
@@ -231,7 +259,7 @@ For structured evidence, use `--format json` on that same step and retain its
 exit status. The following commands install the release persistently.
 
 ```bash
-uv tool install git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.0
+uv tool install git+https://github.com/CodeSigils/ai-repo-sanitize@v0.3.1
 export PATH="$PATH:$(uv tool dir --bin)"
 ai-repo-sanitize check --path .
 ```

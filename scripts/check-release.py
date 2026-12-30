@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -15,6 +16,14 @@ from pathlib import Path
 from ai_repo_sanitize import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _isolated_environment() -> dict[str, str]:
+    # The parent's repository paths and test selectors must not redirect the drills.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PYTEST_"))}
+    env.pop("PYTHONPATH", None)
+    env.update(GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return env
 
 
 def check_metadata(raw: bytes) -> None:
@@ -34,7 +43,9 @@ def check_archives(dist: Path, tag: str) -> Path:
     wheel = dist / f"{base}-py3-none-any.whl"
     if set(dist.glob("*")) - {dist / ".gitignore"} != {source, wheel}:
         raise ValueError("expected only the versioned source archive and wheel")
-    names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
+    names = subprocess.check_output(
+        ["git", "ls-files", "-z"], cwd=ROOT, env=_isolated_environment()
+    )
     tracked = {os.fsdecode(name) for name in names.split(b"\0") if name}
     with tarfile.open(source, "r:gz") as archive:
         expected = {f"{base}/{name}" for name in tracked | {"PKG-INFO"}}
@@ -70,6 +81,10 @@ def check_archives(dist: Path, tag: str) -> Path:
 
 
 def exercise_wheel(wheel: Path) -> None:
+    # The source suite can skip these fixtures. An artifact check must exercise them.
+    for tool in ("git-filter-repo", "ssh-keygen"):
+        if not shutil.which(tool):
+            raise ValueError(f"installed-wheel checks require {tool} on PATH")
     with tempfile.TemporaryDirectory() as tmp:
         env = Path(tmp) / "env"
         python = env / "bin/python"
@@ -79,8 +94,7 @@ def exercise_wheel(wheel: Path) -> None:
             ["uv", "pip", "install", "--offline", "--python", python, "--no-deps", wheel],
             check=True,
         )
-        isolated = {**os.environ, "SANITIZE_TEST_CLI": str(cli), "GIT_ALLOW_PROTOCOL": "file"}
-        isolated.pop("PYTHONPATH", None)
+        isolated = {**_isolated_environment(), "SANITIZE_TEST_CLI": str(cli)}
         version = subprocess.check_output([cli, "--version"], cwd=tmp, env=isolated, text=True)
         if version.strip() != f"ai-repo-sanitize {__version__}":
             raise ValueError("installed CLI version mismatch")
@@ -91,8 +105,29 @@ def exercise_wheel(wheel: Path) -> None:
                 "pytest",
                 "-q",
                 "tests/test_release_matrix.py",
-                "tests/test_integration.py::EndToEndRewriteTest::"
-                "test_push_accepted_then_error_reports_ambiguous_outcome",
+                *(
+                    f"tests/test_integration.py::EndToEndRewriteTest::{case}"
+                    for case in (
+                        "test_redirected_git_paths_cannot_rewrite_another_clone",
+                        "test_redirected_history_cannot_certify_a_different_repository",
+                        "test_cli_refuses_unfinished_merge",
+                        "test_cli_refuses_stash_stack",
+                        "test_cli_clean_rewrite_control",
+                        "test_paused_cherry_pick",
+                        "test_paused_revert",
+                        "test_paused_rebase",
+                        "test_paused_bisect",
+                        "test_hidden_ignored_file",
+                        "test_hidden_submodule_edits",
+                        "test_hidden_submodule_gitlink",
+                        "test_hidden_submodule_gitlink_in_gitmodules",
+                        "test_visible_submodule_clean_control",
+                        "test_signed_merge_and_tag_publish_only_leased_branch",
+                        "test_hard_stop_during_filter_restores_branches_and_tags",
+                        "test_post_rewrite_marker_write_failure_preserves_previous_marker",
+                        "test_push_accepted_then_error_reports_ambiguous_outcome",
+                    )
+                ),
             ],
             cwd=ROOT,
             env=isolated,
