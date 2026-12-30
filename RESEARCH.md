@@ -48,30 +48,6 @@ contract changes.
   leaves tag messages alone. The operator supplies a disposable work clone.
   The backend uses `--force` after local preflight and the publisher verifies
   the origin URL even when the remote already exists.
-- **GitHub contributors cache**: the API/Insights surface may lag a force-push for hours; there
-  is no supported flush command. `PATCH /repos/{owner}/{repo}` accepts `default_branch` — the
-  basis for the opt-in `--nudge-cache` last resort, which is never automatic.
-- **GitHub stale-contributor sidebar vs reachable attribution (2026-12-15, observed reports)**:
-  community reports (#205858, #201982, #205779, #204093, #202538, #202540, #198886) show
-  the homepage Contributors sidebar can remain stale after cleanup/history rewrite while REST
-  contributors, Insights, and reachable commit history appear clean. Distinguish two cases
-  before treating it as a cache bug: (A) attribution still reachable via retained refs such as
-  `refs/pull/*/head` (squash-merged PR refs); rewriting `main` does not clear them, and the
-  sidebar can count co-authors while REST/Insights count authors by email (an unlinked
-  `noreply@anthropic.com` trailer can be mis-attributed to an unrelated account name match,
-  e.g. `@claude` id 81847 in #202538). Diagnostic:
-  `git clone --bare <repo> && cd <repo>.git && git fetch origin '+refs/pull/*:refs/pull/*' && git log --all --format='%B' | grep -i 'co-authored-by:.*anthropic'`.
-  (B) True stale cache/index with no trailer/author reachable in any ref (including PR
-  refs/tags): no public rebuild API; reports show wait/nudges/support-staff refresh only.
-  Staff guidance in #205858 cites docs (~24h after force-push/history rewrite, then contact
-  support). Primary reports: https://github.com/orgs/community/discussions/205858,
-  https://github.com/orgs/community/discussions/201982,
-  https://github.com/orgs/community/discussions/205779,
-  https://github.com/orgs/community/discussions/204093,
-  https://github.com/orgs/community/discussions/202538,
-  https://github.com/orgs/community/discussions/202540,
-  https://github.com/orgs/community/discussions/198886. This is operator-evidence nuance, not
-  a sanitizer pattern-detection change.
 - **GitHub Actions does not support YAML anchors/aliases in workflow files.**
   Empirically verified 2026-10-09: run 37915474228 on this repo failed with
   "This run likely failed because of a workflow file issue" and *zero jobs*
@@ -532,6 +508,86 @@ contract changes.
     the scratch push. SIGTERM during scratch creation may leave an orphan ref,
     and real GitHub/default-branch races remain unverified.
 
+
+### Pruning during cleanup
+
+[Fetch pruning](https://git-scm.com/docs/git-fetch) follows mapped
+destinations. With a tag refspec in a disposable repository,
+[remote prune in dry-run mode](https://git-scm.com/docs/git-remote)
+listed a local recovery tag and a stale tracking ref. Actual pruning
+removed both. Keep preview and scope checks in the [cleanup procedure](MAINTENANCE.md#post-merge-cleanup).
+Recheck on refspec, pruning or delivery policy changes.
+
+### Agent instructions and message prevention
+
+Checked 2026-12-30. [Codex](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+and [OpenCode](https://opencode.ai/docs/rules/) document user and project
+instructions. The maintainer reported that new unwanted credit stopped
+after adding the same attribution guidance to both. The two user files
+contained identical attribution sections. This was an observation without
+a control. It does not show which clients read the rules at commit time
+or separate their effect from hooks, workflow changes and CI.
+
+[Co-author credit](https://docs.github.com/en/pull-requests/committing-changes-to-your-project/creating-and-editing-commits/creating-a-commit-with-multiple-authors)
+and [signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)
+answer different questions. The [Git hook](https://git-scm.com/docs/githooks)
+can reject a proposed message. In a disposable POSIX checkout with an
+ephemeral SSH key, [the integration test](tests/test_integration.py)
+`test_message_hook_keeps_human_credit_and_ssh_signing` rejected a branding
+line and an agent trailer without advancing HEAD. It accepted a human
+trailer and preserved the exact message and an SSH signature header.
+No hosting provider or signature trust decision was involved.
+
+Keep personal defaults with the user, shared policy with the repository
+and matching in the existing checker. Recheck if the instruction chain,
+message generation, hook path or CI scope changes. A sidebar discrepancy
+alone cannot diagnose whether new credit was generated.
+
+### Which refs did the agent actually check?
+
+Checked 2026-12-30. [Git revision traversal](https://git-scm.com/docs/git-rev-list)
+explains why an object can resolve without appearing in a scan of all
+local refs. The [integration test](tests/test_integration.py) named
+`test_pull_head_changes_scan_scope_but_object_lookup_does_not` kept a
+flagged commit available by ID. With a clean default branch, both JSON
+commands found it only while a pull head pointed to it. Removing that
+fixture ref left the object available. This local test does not model
+GitHub's display logic. Repeat if scan traversal or CLI output changes.
+
+The [agent instructions](AGENTS.md#evidence-and-ci) route recurring
+attribution reports to the existing procedure. [OpenAI's repository
+guidance](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+explains how Codex loads project instructions. Use the same safeguards
+even when an optional skill is unavailable.
+
+### GitHub contributor sidebar and reachable attribution
+
+The 2026-12-15 review found two different explanations for a sidebar
+discrepancy. [Discussion 202538](https://github.com/orgs/community/discussions/202538)
+shows that a pull request head can retain attribution outside the default
+branch. In [discussion 205858](https://github.com/orgs/community/discussions/205858)
+GitHub staff refreshed contributor data. Related reports include
+[201982](https://github.com/orgs/community/discussions/201982),
+[205779](https://github.com/orgs/community/discussions/205779),
+[204093](https://github.com/orgs/community/discussions/204093),
+[202540](https://github.com/orgs/community/discussions/202540) and
+[198886](https://github.com/orgs/community/discussions/198886).
+These reports cannot identify the cause in a different repository.
+
+Rechecked 2026-12-30. [GitHub's contributor guidance](https://docs.github.com/en/repositories/viewing-activity-and-data-for-your-repository/viewing-a-projects-contributors)
+allows about 24 hours after a history change before escalating through
+available support channels. This is an estimate. [REST contributors](https://docs.github.com/en/rest/repos/repos#list-repository-contributors)
+can lag and [statistics](https://docs.github.com/en/rest/metrics/statistics#best-practices-for-caching)
+are cached by default-branch tip. Neither endpoint establishes what the
+homepage currently renders. A default-branch switch changes repository
+state and has no documented refresh guarantee.
+
+The [Doom comparison](reports/doom-config-sanitizer-check.md#contributor-display-follow-up-2026-12-30)
+covered all 201 commits including four pull heads. Only direct lookups of
+the two superseded IDs returned the old co-author. The recovery commit
+did not reintroduce the credit. Use the [sidebar checks](MAINTENANCE.md#when-the-contributors-sidebar-disagrees)
+before considering remediation. No matcher change follows from a display
+discrepancy alone.
 
 ### Verification method lesson (Go-migration experiment, 2026-12-18/19)
 

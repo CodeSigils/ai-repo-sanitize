@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> Last reviewed: 2026-12-29
+> Last reviewed: 2026-12-30
 
 This file is the first stop for any agent (or maintainer) working in this
 repository. For git/VCS operations, read this file first, then follow
@@ -53,6 +53,10 @@ review gates.
 
 ### Commits and attribution
 
+- **Prevention:** When investigating new credit, compare effective agent
+  instructions with the proposed and final message, author, committer and
+  signature. Use the [prevention guide](README.md#agent-instructions).
+  Keep personal settings unchanged unless explicitly in scope.
 - **No AI attribution:** Do not add AI-attribution trailers (`Co-authored-by:`
   / "X with" branding) to commit messages. The local
   [`.githooks/commit-msg`](.githooks/commit-msg) hook and CI reject them via
@@ -74,6 +78,12 @@ review gates.
   and *zero jobs*, leaving no logs; stop and treat the local gate as insufficient
   until the remote run is green or the workflow issue is diagnosed. See
   [RESEARCH.md §2](RESEARCH.md#2-git-and-ci-mechanics-empirically-verified).
+- **Unexpected contributor after repair:** start with the
+  [sidebar procedure](MAINTENANCE.md#when-the-contributors-sidebar-disagrees)
+  and the [research record](RESEARCH.md#github-contributor-sidebar-and-reachable-attribution).
+  A screenshot or old commit lookup alone cannot identify a currently
+  affected ref. Preserve reports, backups and refs. Permission to install
+  prevention does not authorize disposal, repair or publication.
 - **External verification:** Before repeating external-repository verification,
   read [`reports/`](reports/) and follow the read-only temporary-clone procedure
   in [MAINTENANCE.md](MAINTENANCE.md#read-only-external-repository-verification).
@@ -112,11 +122,8 @@ review gates.
   <number>` immediately before merging; add `--require-approval` when the
   current maintainer policy requires one. Never merge a PR merely because it
   once passed CI.
-- After a requested PR is merged, synchronize local `master` with its upstream,
-  delete the merged local feature branch only when it is fully merged, delete
-  the remote feature branch when repository policy allows, run `git fetch
-  --prune`, and report the final `git branch -vv --all` and
-  `git status --short --branch` state.
+- After a requested merge, follow [post-merge cleanup](MAINTENANCE.md#post-merge-cleanup)
+  within the authorized scope. A read-only audit must leave refs intact.
 - During dependency work, list open Dependabot PRs and flag any that are
   nearing 30 days without a merge, rebase, or close decision. Native
   auto-merge is deferred pending the roadmap's PR-hygiene and branch-ruleset
