@@ -53,6 +53,10 @@ review gates.
 
 ### Commits and attribution
 
+- **Prevention:** When investigating new credit, compare effective agent
+  instructions with the proposed and final message, author, committer and
+  signature. Use the [prevention guide](README.md#agent-instructions).
+  Keep personal settings unchanged unless explicitly in scope.
 - **No AI attribution:** Do not add AI-attribution trailers (`Co-authored-by:`
   / "X with" branding) to commit messages. The local
   [`.githooks/commit-msg`](.githooks/commit-msg) hook and CI reject them via

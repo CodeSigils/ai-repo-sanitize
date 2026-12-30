@@ -13,6 +13,7 @@ it via the dev dependency group.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -105,6 +106,30 @@ class EndToEndRewriteTest(unittest.TestCase):
         timestamp = self._raw("show", "-s", "--format=%cI", "HEAD").decode().strip()
         with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": timestamp}):
             _git(self.work, "commit", "--amend", *args)
+
+    @unittest.skipUnless(os.name == "posix", "requires executable shell hooks")
+    def test_message_hook_keeps_human_credit_and_ssh_signing(self) -> None:
+        self._signing_key()
+        hook = self.work / ".git/hooks/commit-msg"
+        hook.write_text(
+            f'#!/bin/sh\nexec {shlex.join(_cli_command())} check --message-file "$1"\n',
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+        before = self._raw("rev-parse", "HEAD")
+        for credit in ("Generated with Codex", "Co-authored-by: Claude <noreply@anthropic.com>"):
+            with self.subTest(credit=credit):
+                with self.assertRaises(subprocess.CalledProcessError) as rejected:
+                    _git(self.work, "commit", "-S", "--allow-empty", "-m", "trial", "-m", credit)
+                self.assertIn("contains AI attribution", rejected.exception.stderr)
+                self.assertEqual(self._raw("rev-parse", "HEAD"), before)
+
+        human = "Co-authored-by: Pat <pat@example.invalid>"
+        _git(self.work, "commit", "-S", "--allow-empty", "-m", "reviewed", "-m", human)
+        commit = self._raw("cat-file", "commit", "HEAD")
+        headers, message = commit.split(b"\n\n", 1)
+        self.assertIn(b"gpgsig -----BEGIN SSH SIGNATURE-----", headers)
+        self.assertEqual(message, f"reviewed\n\n{human}\n".encode())
 
     def test_signature_loss_requires_explicit_approval_even_for_clean_side_branch(self) -> None:
         self._signing_key()

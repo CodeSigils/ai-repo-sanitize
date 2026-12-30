@@ -13,6 +13,8 @@ approved lines from a disposable clone. `check` and `preview` are read-only.
 This tool grew out of [an unexpected co-author credit on GitHub](https://codesigils.github.io/AI/Agent-Work/when-an-ai-signs-your-commits/#a-safer-recovery-process).
 It works on message text such as `Co-authored-by: Claude <noreply@anthropic.com>`.
 It does not change author identities or guarantee a GitHub sidebar refresh.
+To prevent new credit, start with [agent instructions](#agent-instructions),
+[hooks](#hooks) and [CI](#use-in-downstream-ci).
 
 > **v0.3.1 safety update** — Use a fresh disposable clone and a clean Git
 > environment. v0.3.0 can lose a pending merge or change the stash stack.
@@ -235,6 +237,23 @@ NUL bytes. Each scan uses the commit IDs captured at its start. Changes
 to refs during a scan may be missed. The tool refuses repositories with Git
 replacement refs and disables replacement lookup during scanning. Avoid changing local refs during a scan or
 rewrite.
+
+## Agent instructions
+
+If you use coding agents, put your personal default in the agent's user
+instructions. Put shared policy in the repository. See the [Codex](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+and [OpenCode](https://opencode.ai/docs/rules/) guides for discovery and
+overrides. For example, a maintainer who prohibits automated credit can say
+
+> Do not add agent co-authors, tool branding or automated authorship claims.
+> Keep the configured Git identity and signing method. Preserve approved
+> human credit and follow the project's bot policy. Run the normal hooks.
+
+Confirm the active session received the rule. Inspect the proposed message
+and the resulting commit. SSH signing can coexist with a co-author trailer.
+Instructions guide generation. A [commit-msg hook](#hooks) checks the
+proposal and [CI](#use-in-downstream-ci) checks the committed range.
+These message checks do not enforce author identity or verify signatures.
 
 ## Use in downstream CI
 

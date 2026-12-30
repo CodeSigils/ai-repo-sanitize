@@ -266,6 +266,14 @@ the revision. The hook accepted human credit and rejected both branding
 and the earlier incident fixture. [Post-merge CI](https://github.com/CodeSigils/doom-config/actions/runs/52717496283)
 passed. Both integrations are read-only. No history was rewritten.
 
+### Prevention before history repair
+
+[User instructions and the hook trial](RESEARCH.md#agent-instructions-and-message-prevention)
+now cover generation guidance and a disposable SSH-signed commit.
+The agent's actual instruction context, proposed message, recorded commit
+and enforced range remain separate observations. Keep history repair
+outside routine prevention. No client-specific integration is planned.
+
 ## Next audit and release checks
 
 For each patch, run the [release checks](MAINTENANCE.md#releasing) from a

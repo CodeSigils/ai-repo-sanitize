@@ -542,6 +542,31 @@ listed a local recovery tag and a stale tracking ref. Actual pruning
 removed both. Keep preview and scope checks in the [cleanup procedure](MAINTENANCE.md#post-merge-cleanup).
 Recheck on refspec, pruning or delivery policy changes.
 
+### Agent instructions and message prevention
+
+Checked 2026-12-30. [Codex](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+and [OpenCode](https://opencode.ai/docs/rules/) document user and project
+instructions. The maintainer reported that new unwanted credit stopped
+after adding the same attribution guidance to both. The two user files
+contained identical attribution sections. This was an observation without
+a control. It does not show which clients read the rules at commit time
+or separate their effect from hooks, workflow changes and CI.
+
+[Co-author credit](https://docs.github.com/en/pull-requests/committing-changes-to-your-project/creating-and-editing-commits/creating-a-commit-with-multiple-authors)
+and [signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)
+answer different questions. The [Git hook](https://git-scm.com/docs/githooks)
+can reject a proposed message. In a disposable POSIX checkout with an
+ephemeral SSH key, [the integration test](tests/test_integration.py)
+`test_message_hook_keeps_human_credit_and_ssh_signing` rejected a branding
+line and an agent trailer without advancing HEAD. It accepted a human
+trailer and preserved the exact message and an SSH signature header.
+No hosting provider or signature trust decision was involved.
+
+Keep personal defaults with the user, shared policy with the repository
+and matching in the existing checker. Recheck if the instruction chain,
+message generation, hook path or CI scope changes. A sidebar discrepancy
+alone cannot diagnose whether new credit was generated.
+
 ### Verification method lesson (Go-migration experiment, 2026-12-18/19)
 
 - **Observation:** The Go migration attempt did not justify a Go rewrite, but it surfaced real safety/contract gaps (recovery-marker handling, CAS/uncertainty boundaries, ref-drift windows, interruption handling) and produced a clear keep-Python decision.
